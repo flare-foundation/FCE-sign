@@ -23,7 +23,7 @@ WORKDIR /build
 
 # tee-node is cloned from the published GitHub repo at build time — no on-disk
 # sibling checkout required. Override the ref with the TEE_NODE_VERSION build arg.
-ARG TEE_NODE_VERSION=v0.0.20
+ARG TEE_NODE_VERSION=v0.0.21
 RUN git clone --depth 1 --branch ${TEE_NODE_VERSION} https://github.com/flare-foundation/tee-node.git ./tee-node
 
 WORKDIR /build/tee-node
