@@ -134,8 +134,8 @@ See [`REPRODUCIBILITY.md`](REPRODUCIBILITY.md).
 See `testnet-deployment.md` § Troubleshooting for the full catalogue. Common
 issues:
 
-- **`connect: connection refused` from ext-proxy** — VPN to Flare's indexer DB
-  (`35.241.249.150:3306`) is down on Coston/Coston2 deploys.
+- **`connect: connection refused` from ext-proxy** — your indexer DB is
+  unreachable. Check your indexer host/creds and network connectivity.
 - **`Verification.TeeNotFound`** — `NORMAL_PROXY_URL` is pointed at the wrong
   chain's FTDC proxy.
 - **`Verification.ChallengeExpired`** — re-run `post-build.sh`; the patched

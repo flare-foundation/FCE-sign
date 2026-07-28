@@ -74,12 +74,13 @@ The table below is the linear path from zero to that working state. Each step li
 ### Network access
 
 > [!IMPORTANT]
-> **VPN to Flare's indexer DB** at `35.241.249.150:3306` must be up. Without it, `ext-proxy` panics with `connect: connection refused`.
+> **Your indexer DB** must be reachable. Without it, `ext-proxy` panics with `connect: connection refused`.
+> Run your own indexer or connect to a public one (talk to a Flare team member for access).
 
-Verify before each run:
+Verify before each run (replace with your indexer host):
 
 ```powershell
-Test-NetConnection 35.241.249.150 -Port 3306
+Test-NetConnection <your-indexer-host> -Port 3306
 ```
 
 `TcpTestSucceeded: True` means you're good.
@@ -273,15 +274,14 @@ signing_policy_fetch_interval = "20s"
 chain_id = 16
 
 # Flare indexer DB. The proxy queries this to find TEE-related events and
-# instruction responses. Same host:port for both chains; the `database` schema
-# determines which chain's data it returns. Read-only credentials, committed
-# in-repo because anyone with repo access can already see them.
+# instruction responses. Run your own indexer or connect to a public one
+# (talk to a Flare team member for access).
 [db]
-host = "35.241.249.150"
+host = "<your-indexer-host>"
 port = 3306
 database = "indexer"
-username = "indexer-reader"
-password = "sMgYpa2Eh2u3cRZg"
+username = "<your-username>"
+password = "<your-password>"
 log_queries = false
 
 # Flare system contract addresses the proxy reads from. Chain-specific —
@@ -588,7 +588,7 @@ Expand the entry that matches your error.
 <details>
 <summary><strong><code>connect: connection refused</code> (ext-proxy)</strong></summary>
 
-VPN to `35.241.249.150:3306` is down. Reconnect, then:
+Your indexer DB is unreachable. Check your connection, then:
 
 ```powershell
 docker compose restart ext-proxy

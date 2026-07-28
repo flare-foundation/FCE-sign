@@ -215,10 +215,10 @@ initial_signing_policy_offset = 2
 chain_id = 16
 
 [db]
-host = "35.241.249.150"        # Coston indexer — VPN-gated (Abelium VPN)
+host = "<your-indexer-host>"   # Coston indexer
 port = 3306
 database = "indexer"
-username = "indexer-reader"    # read-only throwaway creds (documented in-repo)
+username = "<your-username>"
 # ...
 
 [addresses]
@@ -227,8 +227,8 @@ relay                 = "0x051f214D346Cfd97B107BECb87E2B35D1b4287E9"
 voter_registry        = "0x42F4526BFC6f892DB515a832a52eFc9edFADf6c0"
 ```
 
-> **Coston needs Abelium VPN.** The Coston indexer (`35.241.249.150:3306`) is
-> VPN-gated; without it `ext-proxy` panics with `connect: connection refused`.
+> **Coston needs indexer access.** If the indexer is unreachable,
+> `ext-proxy` panics with `connect: connection refused`.
 
 ---
 
