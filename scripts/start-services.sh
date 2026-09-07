@@ -12,10 +12,12 @@ log()  { echo -e "${GREEN}[start-services]${NC} $*"; }
 die()  { echo -e "${RED}[start-services] ERROR:${NC} $*" >&2; exit 1; }
 
 USE_LOCAL=false
+USE_TUNNEL=false
 CHAIN_ARG=""
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --local) USE_LOCAL=true; shift ;;
+        --tunnel) USE_TUNNEL=true; shift ;;
         --chain) [[ $# -ge 2 ]] || die "--chain requires a value (${CHAINS// /|})"
                  CHAIN_ARG="$2"; shift 2 ;;
         --chain=*) CHAIN_ARG="${1#--chain=}"; shift ;;
@@ -155,7 +157,9 @@ write_proxy_url() {
 }
 
 # Simulated mode owns the tunnel and starts it first; live mode never touches it.
-if [[ "$SIMULATED_TEE" == "true" ]]; then
+if [[ "$CHAIN" == "local" && "$USE_TUNNEL" != "true" ]]; then
+    log "Local devnet — no tunnel; the proxy is reachable on localhost."
+elif [[ "$SIMULATED_TEE" == "true" || "$USE_TUNNEL" == "true" ]]; then
     sync_tunnel
 else
     log "Live mode — not starting the tunnel; EXT_PROXY_URL must already be reachable."

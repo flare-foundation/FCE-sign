@@ -15,6 +15,10 @@ chain_id_for() {
 
 chain_rpc_for() { echo "https://$1-api.flare.network/ext/C/rpc"; }
 
+# This chain's extension.env. No flat fallback: config/extension.env belongs to
+# whichever chain wrote it last, and would hand one chain's id to another.
+extension_env_path() { echo "$PROJECT_DIR/config/${1:-$CHAIN}/extension.env"; }
+
 resolve_chain() {
     CHAIN_ARG="${1:-${CHAIN:-}}"
     if [[ -z "$CHAIN_ARG" ]]; then
