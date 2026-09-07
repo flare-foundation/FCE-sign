@@ -242,8 +242,11 @@ if [[ "$SIMULATED" == "true" && "$IS_LOCAL" == "false" ]]; then
         warn "EXT_PROXY_URL left empty in .env.local.$CHAIN — set it to your tunnel URL (docs/cloudflared.md)"
         log "created .env.local.$CHAIN (simulated TEE, local ext-proxy)"
     fi
+    set_kv SIMULATED_TEE true "$SIM_ENV_FILE"
     SOURCE_ENV="$SIM_ENV_FILE"
 else
+    # The flag decides the mode; without it the chain is live.
+    [[ "$IS_LOCAL" == "true" ]] || set_kv SIMULATED_TEE false "$ENV_FILE"
     SOURCE_ENV="$ENV_FILE"
 fi
 
