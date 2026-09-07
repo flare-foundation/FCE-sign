@@ -15,17 +15,20 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+source "$SCRIPT_DIR/chain-env.sh"   # chain table: CHAINS, valid_chain
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; NC='\033[0m'
 log()  { echo -e "${GREEN}[stop-services]${NC} $*"; }
 die()  { echo -e "${RED}[stop-services] ERROR:${NC} $*" >&2; exit 1; }
 
 USE_LOCAL=false
+USE_TUNNEL=false
 CHAIN_ARG=""
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --local) USE_LOCAL=true; shift ;;
-        --chain) [[ $# -ge 2 ]] || die "--chain requires a value (local|coston|coston2)"
+        --tunnel) USE_TUNNEL=true; shift ;;
+        --chain) [[ $# -ge 2 ]] || die "--chain requires a value (${CHAINS// /|})"
                  CHAIN_ARG="$2"; shift 2 ;;
         --chain=*) CHAIN_ARG="${1#--chain=}"; shift ;;
         *) die "Unknown argument: $1" ;;
@@ -51,10 +54,7 @@ if [[ -z "$CHAIN" ]]; then
         CHAIN="coston2"
     fi
 fi
-case "$CHAIN" in
-    local|coston|coston2) ;;
-    *) die "Unknown --chain value: $CHAIN (valid: local, coston, coston2)" ;;
-esac
+valid_chain "$CHAIN" || die "Unknown --chain value: $CHAIN (valid: ${CHAINS// /, })"
 
 if [[ "$USE_LOCAL" == "true" ]]; then
     E2E="$SCRIPT_DIR/e2e.sh"
@@ -65,15 +65,27 @@ if [[ "$USE_LOCAL" == "true" ]]; then
     log "Done."
 else
     COMPOSE_FILES=("-f" "$PROJECT_DIR/docker-compose.yaml")
-    case "$CHAIN" in
-        local) ;;
-        coston)  COMPOSE_FILES+=("-f" "$PROJECT_DIR/docker-compose.coston.yaml") ;;
-        coston2) COMPOSE_FILES+=("-f" "$PROJECT_DIR/docker-compose.coston2.yaml") ;;
-    esac
+    [[ "$CHAIN" != "local" && -f "$PROJECT_DIR/docker-compose.$CHAIN.yaml" ]] && COMPOSE_FILES+=("-f" "$PROJECT_DIR/docker-compose.$CHAIN.yaml")
 
     export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-0}"
 
     log "Stopping Docker Compose services (chain: $CHAIN)..."
     docker compose "${COMPOSE_FILES[@]}" down
     log "Done."
+fi
+
+# Stopped last: simulated runs own the tunnel. Other extensions reuse this
+# container, so tearing it down rotates their URL too.
+CF_COMPOSE="$PROJECT_DIR/docker-compose.cloudflared.yaml"
+if [[ -f "$CF_COMPOSE" ]]; then
+    CF_PROJ=()
+    [[ "$USE_LOCAL" == "true" ]] && CF_PROJ=(-p tunnel-local)
+    if [[ "$USE_TUNNEL" == "true" || "${SIMULATED_TEE:-true}" == "true" ]]; then
+        if docker compose "${CF_PROJ[@]}" -f "$CF_COMPOSE" ps -q cloudflared 2>/dev/null | grep -q .; then
+            log "Stopping the Cloudflare tunnel (last)..."
+            docker compose "${CF_PROJ[@]}" -f "$CF_COMPOSE" down || log "WARNING: failed to stop cloudflared"
+        fi
+    elif docker compose "${CF_PROJ[@]}" -f "$CF_COMPOSE" ps -q cloudflared 2>/dev/null | grep -q .; then
+        log "Leaving the Cloudflare tunnel running (pass --tunnel to stop it)."
+    fi
 fi
