@@ -33,7 +33,7 @@ of the language choice.
 The cross-machine reproducibility gap on Python/TS comes from pip wheels and
 `node_modules` trees that embed build-host paths and timestamps. The Go path
 sidesteps this by compiling to a single static binary. See
-[`REPRODUCIBILITY.md`](REPRODUCIBILITY.md) for the full caveats — short version:
+[`docs/reproducibility.md`](docs/reproducibility.md) for the full caveats — short version:
 if a different machine rebuilds a Python/TS image, the attested code hash may
 differ and the TEE will need to be re-registered.
 
@@ -55,7 +55,7 @@ and `OP_COMMAND_SIGN = bytes32("SIGN")` and exposes `updateKey(bytes)` and
 ## Deploying and Testing
 
 The full testnet flow (Coston/Coston2 with a devops-hosted Confidential Space
-VM) is documented in [`testnet-deployment.md`](testnet-deployment.md). The
+VM) is documented in [`docs/deployment-steps.md`](docs/deployment-steps.md). The
 short version:
 
 ```bash
@@ -63,17 +63,20 @@ bash ./scripts/use-chain.sh coston2       # or coston
 bash ./scripts/full-setup.sh --chain coston2 --test
 ```
 
-For local development against a Hardhat devnet + locally-built Docker stack:
+For local development — simulated TEE in Docker, real chain, proxy exposed
+through a tunnel:
 
 ```bash
-bash ./scripts/use-chain.sh local
-bash ./scripts/full-setup.sh --test       # defaults to --chain local
+bash ./scripts/use-chain.sh local coston2
+bash ./scripts/full-setup.sh --chain coston2 --test
 ```
+
+See [`docs/getting-started.md`](docs/getting-started.md).
 
 Each phase can also be run individually:
 
 ```bash
-./scripts/pre-build.sh         # 1. Deploy contract + register extension → config/extension.env
+./scripts/pre-build.sh         # 1. Deploy contract + register extension → config/<chain>/extension.env
 ./scripts/start-services.sh    # 2. Docker compose up (redis + ext-proxy + extension-tee)
 ./scripts/post-build.sh        # 3. Allow TEE version + register TEE machine on-chain
 ./scripts/test.sh              # 4. End-to-end UPDATE/SIGN test against the running TEE
@@ -82,7 +85,7 @@ Each phase can also be run individually:
 
 To build a hand-off image for a devops-hosted TEE (instead of the local stack),
 use `./scripts/build-image.sh` — it builds the `LANGUAGE` from `.env`, verifies
-`MODE=0`, and saves a tar. See [`deployment-steps.md`](deployment-steps.md).
+`MODE=0`, and saves a tar. See [`docs/deployment-steps.md`](docs/deployment-steps.md).
 
 ### Prerequisites
 
@@ -98,7 +101,7 @@ use `./scripts/build-image.sh` — it builds the `LANGUAGE` from `.env`, verifie
   in `.env.<chain>` (no `0x` prefix). Fund at
   [`faucet.flare.network`](https://faucet.flare.network/).
 - For Coston/Coston2 deploys: a devops contact who'll run the TEE on a real
-  GCP Confidential Space VM. See `testnet-deployment.md` for the full handoff.
+  GCP Confidential Space VM. See [`docs/deployment-steps.md`](docs/deployment-steps.md) for the full handoff.
 
 ### Chain selection
 
@@ -110,14 +113,13 @@ automatically.
 
 | Chain     | `.env.<chain>`  | Addresses file                          | RPC                                              |
 | --------- | --------------- | --------------------------------------- | ------------------------------------------------ |
-| local     | `.env.example`  | `e2e/docker/sim_dump/deployed-addresses.json` (auto-detected) | `http://127.0.0.1:8545`                          |
 | coston    | `.env.coston`   | `config/coston/deployed-addresses.json` | `https://coston-api.flare.network/ext/C/rpc`     |
 | coston2   | `.env.coston2`  | `config/coston2/deployed-addresses.json`| `https://coston2-api.flare.network/ext/C/rpc`    |
 
 ### Generated artifacts
 
 `pre-build.sh` writes the new `EXTENSION_ID` and `INSTRUCTION_SENDER` to
-`config/extension.env`. Every subsequent script (`start-services`, `post-build`,
+`config/<chain>/extension.env`. Every subsequent script (`start-services`, `post-build`,
 `test`) reads this file automatically — no manual `.env` edits required.
 
 ## Reproducible builds
@@ -127,11 +129,12 @@ The Go `Dockerfile` is bit-for-bit reproducible: same source + same
 TypeScript Dockerfiles use the same apt snapshot + mtime normalization tricks
 and reach same-machine determinism, but cross-machine bit-for-bit is not
 guaranteed because of compiled pip wheels and varying `node_modules` trees.
-See [`REPRODUCIBILITY.md`](REPRODUCIBILITY.md).
+See [`docs/reproducibility.md`](docs/reproducibility.md).
 
 ## Troubleshooting
 
-See `testnet-deployment.md` § Troubleshooting for the full catalogue. Common
+See [`docs/deployment-steps.md`](docs/deployment-steps.md) § Troubleshooting for the
+full catalogue. Common
 issues:
 
 - **`connect: connection refused` from ext-proxy** — your indexer DB is
@@ -148,8 +151,10 @@ issues:
 
 | Doc                                            | What it covers                                                   |
 | ---------------------------------------------- | ---------------------------------------------------------------- |
-| [`testnet-deployment.md`](testnet-deployment.md) | End-to-end Coston/Coston2 deploy with devops handoff             |
-| [`REPRODUCIBILITY.md`](REPRODUCIBILITY.md)       | `SOURCE_DATE_EPOCH` and reproducible image builds                |
+| [`docs/`](docs/README.md)                       | Full documentation index                                         |
+| [`docs/getting-started.md`](docs/getting-started.md) | Run the whole stack locally against Coston2                 |
+| [`docs/deployment-steps.md`](docs/deployment-steps.md) | Confidential Space deploy, platform traps, troubleshooting |
+| [`docs/reproducibility.md`](docs/reproducibility.md) | `SOURCE_DATE_EPOCH` and reproducible image builds            |
 | [`go/`](go/)                                    | Go extension binary + deploy/registration tooling                |
 | [`python/`](python/)                            | Python extension (deployable; select with `LANGUAGE=python`)     |
 | [`typescript/`](typescript/)                    | TypeScript extension (deployable; select with `LANGUAGE=typescript`) |
