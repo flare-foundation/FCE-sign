@@ -37,7 +37,7 @@ Any InstructionSender contract must:
 
    The rest go in a `TeeInstructionParams` struct:
 
-   - `opType` — a `bytes32` identifying the action (must match your Go handler)
+   - `opType` — a `bytes32` identifying the action (must match your handler)
    - `opCommand` — a `bytes32` identifying the specific command within the operation type (e.g., `bytes32("SAY_HELLO")` or `bytes32("SAY_GOODBYE")`)
    - `message` — the payload (JSON or ABI-encoded, non-empty)
    - `cosigners` / `cosignersThreshold` — for multi-sig scenarios (usually empty/0)
@@ -95,7 +95,7 @@ function sendSayGoodbye(string calldata _name, string calldata _reason) external
 }
 ```
 
-Each `OP_TYPE` string must match what your Go extension expects. On the Go side, use `teeutils.ToHash("GREETING")` to produce the matching `bytes32`. The `opCommand` field lets you route multiple actions under the same operation type — your Go handler can switch on both values to dispatch to the right logic.
+Each `OP_TYPE` string must match what your extension expects. In Go, `teeutils.ToHash("GREETING")` produces the matching `bytes32`; Python and TypeScript pad the string in `base/encoding`. The `opCommand` field lets you route multiple actions under the same operation type — your handler can switch on both values to dispatch to the right logic.
 
 After modifying the contract, run `./scripts/generate-bindings.sh` to regenerate the Go bindings.
 

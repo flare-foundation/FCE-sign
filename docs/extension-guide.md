@@ -2,6 +2,9 @@
 
 This guide explains how the extension scaffold works and how to implement your own logic.
 
+> **This guide's code examples are Go.** The scaffold also ships Python (`python/`) and TypeScript (`typescript/`) implementations of the same extension, selected with `LANGUAGE` in `.env`. The architecture, data flow, op-type matching and 4-step handler pattern described here are identical in all three — only the syntax differs. Where this guide says `go/internal/config/config.go`, the equivalents are `python/app/config.py` and `typescript/src/app/config.ts`; for `go/internal/extension/extension.go`, they are `python/app/handlers.py` and `typescript/src/app/handlers.ts`.
+>
+
 ## How an Extension Works
 
 An extension is an HTTP server that runs inside a Trusted Execution Environment (TEE). It receives instructions from the blockchain, processes them, and returns results. The full lifecycle:
@@ -25,25 +28,38 @@ Your extension controls steps 1 (the contract) and 6 (the action handler). Every
 ┌─────────────────────────────────────────────────────┐
 │  YOUR CODE (what you customize)                     │
 │                                                     │
-│  contracts/InstructionSender.sol    On-chain entry   │
-│  go/internal/config/config.go      OPType constants  │
-│  go/internal/extension/extension.go Action handlers  │
-│  go/pkg/types/types.go             Request/response  │
-│  go/tools/cmd/run-test/main.go     E2E tests        │
+│  contracts/InstructionSender.sol   On-chain entry   │
+│  <lang> config                     OPType constants │
+│  <lang> handlers                   Action handlers  │
+│  go/tools/cmd/run-test/main.go        E2E tests        │
 └─────────────────────────────────────────────────────┘
 
 ┌─────────────────────────────────────────────────────┐
 │  INFRASTRUCTURE (do not modify)                     │
 │                                                     │
-│  go/cmd/main.go                    Server entry      │
-│  go/pkg/server/server.go           Server wrapper    │
-│  buildResult()                     Result builder    │
-│  actionHandler()                   HTTP handler      │
-│  scripts/*                         Build/deploy      │
-│  go/tools/cmd/deploy-contract/     Deployment        │
-│  go/tools/cmd/register-*/          Registration      │
+│  <lang> framework layer            Server, routing  │
+│  buildResult() / envelope          Result builder   │
+│  scripts/*                         Build/deploy     │
+│  go/tools/cmd/deploy-contract/        Deployment       │
+│  go/tools/cmd/register-*/             Registration     │
 └─────────────────────────────────────────────────────┘
 ```
+
+## File map by language
+
+The guide below uses Go for its examples. These are the equivalents:
+
+| Role | Go | Python | TypeScript |
+|---|---|---|---|
+| Op constants | `go/internal/config/config.go` | `python/app/config.py` | `typescript/src/app/config.ts` |
+| Handlers | `go/internal/extension/extension.go` | `python/app/handlers.py` | `typescript/src/app/handlers.ts` |
+| Request/response types | `go/pkg/types/types.go` | declared inline in handlers | declared inline in handlers |
+| ABI decoding | `go/pkg/types/types.go` (`abi.Argument`) | `python/app/abi.py` | `typescript/src/app/abi.ts` |
+| Framework (don't touch) | `go/internal/extension/utils.go`, `go/pkg/server/` | `python/base/` | `typescript/src/base/` |
+| Entry point | `go/cmd/main.go` | `python/main.py` | `typescript/src/main.ts` |
+| Shared, language-neutral | `contracts/`, `scripts/`, `go/tools/`, `config/` | — | — |
+
+The Python and TypeScript directories have their own READMEs with the specifics: [python/](../python/README.md), [typescript/](../typescript/README.md).
 
 ## The Files You Modify
 
@@ -93,7 +109,7 @@ type SayHelloResponse struct {
     GreetingNumber int    `json:"greetingNumber"`
 }
 
-// What the user sends for a SAY_GOODBYE command
+// What the user sends for a SAY_GOODBYE command (ABI-encoded, not JSON)
 type SayGoodbyeRequest struct {
     Name   string `json:"name"`
     Reason string `json:"reason"`
@@ -328,18 +344,25 @@ Extensions can request the TEE to sign data or perform cryptographic operations 
 
 The sign port is available at `localhost:{SIGN_PORT}` from within the extension.
 
+**The sign port speaks base64, not hex.** tee-node is Go, and Go marshals `[]byte` as base64 in JSON — so `/decrypt` takes `{"encryptedMessage": "<base64>"}` and returns `{"decryptedMessage": "<base64>"}`, unlike the hex used everywhere else on the wire. This repo calls it directly — see `_decrypt_via_node()` in `python/app/handlers.py`.
+
 ## Step-by-Step: Adding a New Operation
 
-1. **Add constants** in `go/internal/config/config.go` — one `OPType` constant for the operation group and one `OPCommand` constant per individual command
-2. **Define request/response types** in `go/pkg/types/types.go` — one request/response pair per command, plus any new fields in `State`
-3. **Add a case** in `processAction()` in `go/internal/extension/extension.go` — route on `OPType` to a sub-router function (e.g. `processGreeting`)
-4. **Write the sub-router** — switch on `OPCommand` and dispatch to individual handler functions
-5. **Write each handler function** following the 4-step pattern (decode → validate → execute → build response). Use `structs.DecodeTo` for ABI-encoded messages or `json.Decoder` for JSON messages
-6. **Add any new state fields** to the `Extension` struct and expose them in `stateHandler()` via `types.State`
+Steps 1–6 are language-specific; the rest are shared. Substitute your language's files using the map above, or let the `/create-extension` skill dispatch for you.
+
+1. **Add constants** — one `OPType` for the operation group, one `OPCommand` per command
+2. **Define request/response shapes** — a pair per command, plus any new state fields
+3. **Route the operation** — Go adds a `case` in `processAction()`; Python and TypeScript call `framework.handle(opType, opCommand, handler)` in `register()`
+4. **Write the sub-router** (Go only) — switch on `OPCommand` and dispatch to individual handlers. Python and TypeScript get this from the registry
+5. **Write each handler** following the 4-step pattern: decode → validate → execute → respond. For ABI-encoded messages use `structs.DecodeTo` (Go), `eth_abi.decode` (Python), or `decodeAbiParameters` (TypeScript); for JSON use the language's decoder
+6. **Expose new state** — Go adds fields to the `Extension` struct and maps them in `stateHandler()`; Python and TypeScript extend `report_state()` / `reportState()`. Keep the JSON keys identical across languages
 7. **Add the Solidity constants and send function** in `contracts/InstructionSender.sol`
-8. **Regenerate bindings**: `./scripts/generate-bindings.sh`
-9. **Update the Go tooling** — in `go/tools/pkg/utils/instructions.go`, update the import path from `helloworld` to your package, rename type references (e.g. `helloworld.DeployHelloWorldInstructionSender` → `orderbook.DeployOrderbookInstructionSender`, `helloworld.NewHelloWorldInstructionSender` → `orderbook.NewOrderbookInstructionSender`), and rename the send function call (e.g. `sender.SendSayHello` → `sender.SendPlaceOrder`) to match your new Solidity function name
+8. **Regenerate bindings**: `./scripts/generate-bindings.sh` — required in every language, since the deployment tooling is Go
+9. **Update the Go tooling** — in `go/tools/pkg/utils/instructions.go`, update the import path from `helloworld` to your package, rename type references (e.g. `helloworld.DeployHelloWorldInstructionSender` → `orderbook.DeployOrderbookInstructionSender`), and rename the send function call (e.g. `sender.SendSayHello` → `sender.SendPlaceOrder`) to match your new Solidity function name
 10. **Add a test case** in `go/tools/cmd/run-test/main.go`
+
+> If you maintain more than one language, apply steps 1–6 to each — the Go,
+> Python and TypeScript implementations must stay byte-identical on the wire.
 
 ## Common Patterns
 
