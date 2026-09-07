@@ -9,13 +9,14 @@
 #   ./scripts/full-setup.sh --chain coston2 --test   # target Coston2 testnet + run tests
 #
 # Flags:
-#   --chain <name>   local | coston | coston2 (default: local)
+#   --chain <name>   local | coston | coston2 | songbird | flare (default: local)
 #   --local          run TEE + proxy as background Go processes instead of Docker
 #   --test           run scripts/test.sh after setup
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+source "$SCRIPT_DIR/chain-env.sh"   # chain table: CHAINS, valid_chain, chain_rpc_for
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[0;33m'; CYAN='\033[0;36m'; NC='\033[0m'
 log()  { echo -e "${GREEN}[full-setup]${NC} $*"; }
@@ -24,14 +25,14 @@ die()  { echo -e "${RED}[full-setup] ERROR:${NC} $*" >&2; exit 1; }
 
 RUN_TESTS=false
 USE_LOCAL=false
-CHAIN=""
+CHAIN_ARG=""
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --test) RUN_TESTS=true; shift ;;
         --local) USE_LOCAL=true; shift ;;
-        --chain) [[ $# -ge 2 ]] || die "--chain requires a value (local|coston|coston2)"
-                 CHAIN="$2"; shift 2 ;;
-        --chain=*) CHAIN="${1#--chain=}"; shift ;;
+        --chain) [[ $# -ge 2 ]] || die "--chain requires a value (${CHAINS// /|})"
+                 CHAIN_ARG="$2"; shift 2 ;;
+        --chain=*) CHAIN_ARG="${1#--chain=}"; shift ;;
         *) die "Unknown argument: $1" ;;
     esac
 done
@@ -43,34 +44,27 @@ if [[ -f "$PROJECT_DIR/.env" ]]; then
     set +a
 fi
 
+# Chain precedence: an explicit --chain wins; otherwise CHAIN from .env (set by
+# use-chain.sh); otherwise the legacy LOCAL_MODE default.
+CHAIN="${CHAIN_ARG:-${CHAIN:-}}"
 if [[ -z "$CHAIN" ]]; then
-    if [[ -n "${CHAIN:-}" ]]; then
-        :
-    elif [[ "${LOCAL_MODE:-true}" == "true" ]]; then
+    if [[ "${LOCAL_MODE:-true}" == "true" ]]; then
         CHAIN="local"
     else
         CHAIN="coston2"
     fi
 fi
 
-case "$CHAIN" in
-    local)
-        export LOCAL_MODE="true"
-        ;;
-    coston)
-        export LOCAL_MODE="false"
-        export ADDRESSES_FILE="${ADDRESSES_FILE:-$PROJECT_DIR/config/coston/deployed-addresses.json}"
-        export CHAIN_URL="${CHAIN_URL:-https://coston-api.flare.network/ext/C/rpc}"
-        export NORMAL_PROXY_URL="${NORMAL_PROXY_URL:-https://tee-proxy-coston-1.flare.rocks}"
-        ;;
-    coston2)
-        export LOCAL_MODE="false"
-        export ADDRESSES_FILE="${ADDRESSES_FILE:-$PROJECT_DIR/config/coston2/deployed-addresses.json}"
-        export CHAIN_URL="${CHAIN_URL:-https://coston2-api.flare.network/ext/C/rpc}"
-        export NORMAL_PROXY_URL="${NORMAL_PROXY_URL:-https://tee-proxy-coston2-1.flare.rocks}"
-        ;;
-    *) die "Unknown --chain value: $CHAIN (valid: local, coston, coston2)" ;;
-esac
+valid_chain "$CHAIN" || die "Unknown --chain value: $CHAIN (valid: ${CHAINS// /, })"
+if [[ "$CHAIN" == "local" ]]; then
+    export LOCAL_MODE="true"
+else
+    export LOCAL_MODE="false"
+    export ADDRESSES_FILE="${ADDRESSES_FILE:-$PROJECT_DIR/config/$CHAIN/deployed-addresses.json}"
+    export CHAIN_URL="${CHAIN_URL:-$(chain_rpc_for "$CHAIN")}"
+    export NORMAL_PROXY_URL="${NORMAL_PROXY_URL:-https://tee-proxy-$CHAIN-1.flare.rocks}"
+    export CHAIN_ID="${CHAIN_ID:-$(chain_id_for "$CHAIN")}"
+fi
 export CHAIN
 
 log "Chain: $CHAIN"
@@ -86,14 +80,14 @@ fi
 echo -e "\n${CYAN}╔══════════════════════════════════════╗${NC}"
 echo -e "${CYAN}║  Phase 1: Pre-build                  ║${NC}"
 echo -e "${CYAN}╚══════════════════════════════════════╝${NC}"
-"$SCRIPT_DIR/pre-build.sh" || die "Pre-build failed"
+"$SCRIPT_DIR/pre-build.sh" "$CHAIN" || die "Pre-build failed"
 
 # --- Phase 1.5: Extension setup ---
 if [[ -x "$SCRIPT_DIR/extension-setup.sh" ]]; then
     echo -e "\n${CYAN}╔══════════════════════════════════════╗${NC}"
     echo -e "${CYAN}║  Phase 1.5: Extension setup          ║${NC}"
     echo -e "${CYAN}╚══════════════════════════════════════╝${NC}"
-    "$SCRIPT_DIR/extension-setup.sh" || die "Extension setup failed"
+    "$SCRIPT_DIR/extension-setup.sh" "$CHAIN" || die "Extension setup failed"
 fi
 
 # --- Phase 2: Start services ---
@@ -108,14 +102,14 @@ START_ARGS=(--chain "$CHAIN")
 echo -e "\n${CYAN}╔══════════════════════════════════════╗${NC}"
 echo -e "${CYAN}║  Phase 3: Post-build                 ║${NC}"
 echo -e "${CYAN}╚══════════════════════════════════════╝${NC}"
-"$SCRIPT_DIR/post-build.sh" || die "Post-build failed"
+"$SCRIPT_DIR/post-build.sh" "$CHAIN" || die "Post-build failed"
 
 # --- Phase 3.5: Extension post-setup ---
 if [[ -x "$SCRIPT_DIR/extension-post-setup.sh" ]]; then
     echo -e "\n${CYAN}╔══════════════════════════════════════╗${NC}"
     echo -e "${CYAN}║  Phase 3.5: Extension post-setup     ║${NC}"
     echo -e "${CYAN}╚══════════════════════════════════════╝${NC}"
-    "$SCRIPT_DIR/extension-post-setup.sh" || die "Extension post-setup failed"
+    "$SCRIPT_DIR/extension-post-setup.sh" "$CHAIN" || die "Extension post-setup failed"
 fi
 
 # --- Phase 4: Test (optional) ---
@@ -123,7 +117,7 @@ if [[ "$RUN_TESTS" == "true" ]]; then
     echo -e "\n${CYAN}╔══════════════════════════════════════╗${NC}"
     echo -e "${CYAN}║  Phase 4: Test                       ║${NC}"
     echo -e "${CYAN}╚══════════════════════════════════════╝${NC}"
-    "$SCRIPT_DIR/test.sh" || die "Tests failed"
+    "$SCRIPT_DIR/test.sh" "$CHAIN" || die "Tests failed"
 fi
 
 echo ""

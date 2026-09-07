@@ -7,7 +7,7 @@
 #   EXT_PROXY_URL       — extension proxy URL (auto-detected: :6674 for Docker, :6664 for local)
 #   CHAIN_URL           — chain RPC URL (default: http://127.0.0.1:8545)
 #   ADDRESSES_FILE      — path to deployed-addresses.json (auto-detected if unset)
-#   INSTRUCTION_SENDER  — deployed InstructionSender address (from config/extension.env)
+#   INSTRUCTION_SENDER  — deployed InstructionSender address (from config/<chain>/extension.env)
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -24,7 +24,11 @@ if [[ -f "$PROJECT_DIR/.env" ]]; then
     set +a
 fi
 
-CONFIG_FILE="$PROJECT_DIR/config/extension.env"
+# Chain arg overrides whatever .env says (source .env ran above).
+source "$SCRIPT_DIR/chain-env.sh"
+resolve_chain "${1:-}"
+
+CONFIG_FILE="$CHAIN_CONFIG_DIR/extension.env"
 if [[ -f "$CONFIG_FILE" ]]; then
     source "$CONFIG_FILE"
     log "Loaded config from $CONFIG_FILE"
@@ -46,36 +50,6 @@ INSTRUCTION_SENDER="${INSTRUCTION_SENDER:-}"
 
 [[ -n "$INSTRUCTION_SENDER" ]] || die "INSTRUCTION_SENDER not set. Run pre-build.sh first or set it manually."
 
-LOCAL_MODE="${LOCAL_MODE:-true}"
-if [[ -z "$ADDRESSES_FILE" ]]; then
-    CHAIN="${CHAIN:-}"
-    if [[ -z "$CHAIN" ]]; then
-        [[ "$LOCAL_MODE" == "true" ]] && CHAIN="local" || CHAIN="coston2"
-    fi
-    case "$CHAIN" in
-        coston)  candidate="$PROJECT_DIR/config/coston/deployed-addresses.json" ;;
-        coston2) candidate="$PROJECT_DIR/config/coston2/deployed-addresses.json" ;;
-        *)       candidate="" ;;
-    esac
-    if [[ -n "$candidate" && -f "$candidate" ]]; then
-        ADDRESSES_FILE="$(cd "$(dirname "$candidate")" && pwd)/$(basename "$candidate")"
-    fi
-
-    if [[ -z "$ADDRESSES_FILE" ]]; then
-        for candidate in \
-            "$PROJECT_DIR/../../e2e/docker/sim_dump/deployed-addresses.json" \
-            "$PROJECT_DIR/../docker/sim_dump/deployed-addresses.json" \
-            "$PROJECT_DIR/../../docker/sim_dump/deployed-addresses.json" \
-            "$PROJECT_DIR/../../../docker/sim_dump/deployed-addresses.json"; do
-            if [[ -f "$candidate" ]]; then
-                ADDRESSES_FILE="$(cd "$(dirname "$candidate")" && pwd)/$(basename "$candidate")"
-                break
-            fi
-        done
-    fi
-
-    [[ -n "$ADDRESSES_FILE" ]] || die "Cannot find deployed-addresses.json. Set ADDRESSES_FILE."
-fi
 
 [[ -f "$ADDRESSES_FILE" ]] || die "Addresses file not found: $ADDRESSES_FILE"
 ADDRESSES_FILE="$(cd "$(dirname "$ADDRESSES_FILE")" && pwd)/$(basename "$ADDRESSES_FILE")"

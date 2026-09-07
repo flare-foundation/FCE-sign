@@ -5,7 +5,7 @@
 # TeeMachineRegistry. Use it for setup that requires the TEE's on-chain
 # identity to already exist.
 #
-# Available variables (sourced from .env + config/extension.env):
+# Available variables (sourced from .env + config/<chain>/extension.env):
 #   INSTRUCTION_SENDER     — your deployed InstructionSender contract address
 #   EXTENSION_ID           — your extension's ID on the TeeExtensionRegistry
 #   CHAIN_URL              — chain RPC endpoint
@@ -23,8 +23,11 @@ log() { echo -e "${GREEN}[extension-post-setup]${NC} $*"; }
 if [[ -f "$PROJECT_DIR/.env" ]]; then
     set -a; source "$PROJECT_DIR/.env"; set +a
 fi
-if [[ -f "$PROJECT_DIR/config/extension.env" ]]; then
-    source "$PROJECT_DIR/config/extension.env"
+source "$SCRIPT_DIR/chain-env.sh"
+resolve_chain "${1:-}"
+
+if [[ -f "$CHAIN_CONFIG_DIR/extension.env" ]]; then
+    source "$CHAIN_CONFIG_DIR/extension.env"
 fi
 
 log "EXTENSION_ID:       ${EXTENSION_ID:-<not set>}"

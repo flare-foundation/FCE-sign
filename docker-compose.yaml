@@ -22,7 +22,7 @@ services:
       - /data
 
   ext-proxy:
-    image: ${REGISTRY:-local}/tee-proxy
+    image: ${REGISTRY:-local}/tee-proxy:${PROXY_VERSION:-latest}
     volumes:
       - ./config/proxy/extension_proxy.docker.toml:/app/config/config.toml:ro
     environment:
@@ -42,7 +42,7 @@ services:
       args:
         SOURCE_DATE_EPOCH: ${SOURCE_DATE_EPOCH}
     env_file:
-      - path: ./config/extension.env
+      - path: ./config/${CHAIN:-local}/extension.env
         required: false
     environment:
       - MODE=${MODE:-1}
