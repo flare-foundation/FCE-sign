@@ -90,9 +90,7 @@ USER 0:0
 # Confidential Space launch policy: allow the operator to override these env
 # vars at workload launch. Without this label the VM rejects overrides at
 # attestation time and baked values are final. Must match the Go image's set.
-LABEL "tee.launch_policy.allow_env_override"="LOG_LEVEL,PROXY_URL,INITIAL_OWNER,EXTENSION_ID,CHAIN_URL,MODE,CONFIG_PORT,SIGN_PORT,EXTENSION_PORT"
-
-EXPOSE 5501 7701 7702
+LABEL "tee.launch_policy.allow_env_override"="LOG_LEVEL,PROXY_URL,INITIAL_OWNER,EXTENSION_ID,CHAIN_URL,MODE"
 
 # Two-process layout: tee-node ./server handles config/sign endpoints and
 # proxies user actions to the extension on EXTENSION_PORT. If either dies, the

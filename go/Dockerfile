@@ -1,5 +1,5 @@
 # Build context is the sign extension dir (extensions/sign/). The extension
-# module pulls github.com/flare-foundation/tee-node v0.0.20 from the network
+# module pulls github.com/flare-foundation/tee-node from the network
 # (verified against go/go.sum) — no on-disk sibling repo or replace directive
 # is needed, so only go/ is copied into the build.
 
@@ -63,8 +63,6 @@ USER 0:0
 
 # Confidential Space launch policy label: allow the operator to override these env vars at workload launch.
 # Without this, Confidential Space VM rejects overrides at attestation time and baked values are final.
-LABEL "tee.launch_policy.allow_env_override"="LOG_LEVEL,PROXY_URL,INITIAL_OWNER,EXTENSION_ID,CHAIN_URL,MODE,CONFIG_PORT,SIGN_PORT,EXTENSION_PORT"
-
-EXPOSE 5501 7701 7702
+LABEL "tee.launch_policy.allow_env_override"="LOG_LEVEL,PROXY_URL,INITIAL_OWNER,EXTENSION_ID,CHAIN_URL,MODE"
 
 CMD ["/app/extension-tee"]
