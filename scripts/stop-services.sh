@@ -7,10 +7,14 @@
 #
 # Pass --local to stop background Go processes instead.
 #
+# --tunnel also stops the shared tunnel; without it the tunnel is left up, because
+# other extensions reuse that container and stopping it rotates their URL too.
+#
 # Usage:
 #   ./scripts/stop-services.sh                       # local devnet, docker compose
 #   ./scripts/stop-services.sh --chain coston        # Coston, docker compose
 #   ./scripts/stop-services.sh --local               # background Go processes
+#   ./scripts/stop-services.sh --chain coston2 --tunnel   # also stop the tunnel
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -47,13 +51,7 @@ CHAIN="${CHAIN_ARG:-${CHAIN:-}}"
 
 LOCAL_MODE="${LOCAL_MODE:-true}"
 
-if [[ -z "$CHAIN" ]]; then
-    if [[ "$LOCAL_MODE" == "true" ]]; then
-        CHAIN="local"
-    else
-        CHAIN="coston2"
-    fi
-fi
+[[ -n "$CHAIN" ]] || { resolve_chain_default; }
 valid_chain "$CHAIN" || die "Unknown --chain value: $CHAIN (valid: ${CHAINS// /, })"
 
 if [[ "$USE_LOCAL" == "true" ]]; then
@@ -67,6 +65,7 @@ else
     COMPOSE_FILES=("-f" "$PROJECT_DIR/docker-compose.yaml")
     [[ "$CHAIN" != "local" && -f "$PROJECT_DIR/docker-compose.$CHAIN.yaml" ]] && COMPOSE_FILES+=("-f" "$PROJECT_DIR/docker-compose.$CHAIN.yaml")
 
+    # Irrelevant on `down`, but compose warns when it is unset.
     export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-0}"
 
     log "Stopping Docker Compose services (chain: $CHAIN)..."

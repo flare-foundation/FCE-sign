@@ -8,7 +8,8 @@ PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 SCRIPT_NAME="$(basename "$0")"
 source "$SCRIPT_DIR/chain-env.sh"   # chain table: CHAINS, valid_chain, chain_id_for
 
-LANGUAGES="go python typescript"
+source "$SCRIPT_DIR/lib/language.sh"   # list_languages: <lang>/language.env discovery
+LANGUAGES="$(list_languages "$PROJECT_DIR" | paste -sd' ' -)"
 
 log()  { echo "[use-chain] $*"; }
 warn() { echo "[use-chain] WARN: $*" >&2; }
@@ -19,10 +20,11 @@ usage() {
 use-chain.sh — Scaffold and activate everything one chain needs.
 
 Usage:
-  $SCRIPT_NAME <chain> [language] [--simulated]
+  $SCRIPT_NAME <chain> [language] [--simulated]      (or --language <lang>)
                                 ${CHAINS// / | }
                                 language: ${LANGUAGES// / | } (which Dockerfile runs in the TEE)
   $SCRIPT_NAME --list           List chains with a .env.<chain> file.
+  $SCRIPT_NAME -s | --status    Show the active chain, mode, language and files.
   $SCRIPT_NAME -v | --versions  Show the tee-node / tee-proxy versions in use vs latest upstream.
   $SCRIPT_NAME -h | --help      Show this help.
 
@@ -91,6 +93,81 @@ upgrade_hint() {
     echo "    > ./scripts/start-services.sh && ./scripts/post-build.sh"
 }
 
+mark() { [[ -e "$1" ]] && echo "ok" || echo "MISSING"; }
+lower() { tr '[:upper:]' '[:lower:]' <<< "${1:-}"; }
+
+# Value of toml key $2 in file $1 (quotes/comments stripped); empty if unset.
+toml_val() {
+    grep -E "^$2[[:space:]]*=" "$1" 2>/dev/null | head -1 \
+        | sed -E 's/^[^=]*=[[:space:]]*//; s/[[:space:]]+#.*$//' | tr -d '"' || true
+}
+
+show_status() {
+    local env="$PROJECT_DIR/.env"
+    [[ -f "$env" ]] || { echo "  no .env yet — run: $SCRIPT_NAME <chain>"; return; }
+
+    local chain sim lm lang cid src mode f
+    chain=$(get_val "$env" CHAIN);      sim=$(get_val "$env" SIMULATED_TEE)
+    lm=$(get_val "$env" LOCAL_MODE);    lang=$(get_val "$env" LANGUAGE)
+    cid=$(get_val "$env" CHAIN_ID)
+
+    # Simulated mode on a testnet is activated from .env.local.<chain>.
+    if [[ "$sim" == "true" && "$chain" != "local" ]]; then src=".env.local.$chain"; else src=".env.$chain"; fi
+    [[ "$sim" == "true" ]] && mode="simulated" || mode="live"
+    [[ "$lm" == "true" ]] && mode="$mode / local devnet"
+
+    printf '  %-12s %s%s\n' "chain"    "${chain:-<unset>}" "${cid:+ (id $cid)}"
+    printf '  %-12s %s\n'   "mode"     "$mode"
+    printf '  %-12s %s\n'   "language" "${lang:-go (default)}"
+    printf '  %-12s %s\n'   "from"     "$src"
+    printf '  %-12s %s\n'   "chain URL" "$(get_val "$env" CHAIN_URL)"
+    local xp; xp=$(get_val "$env" EXT_PROXY_URL || true)
+    printf '  %-12s %s\n'   "ext proxy" "${xp:-(unset — supplied by devops or the tunnel)}"
+
+    local ext="$PROJECT_DIR/config/$chain/extension.env"
+    [[ -f "$ext" ]] && printf '  %-12s %s\n' "sender" "$(get_val "$ext" INSTRUCTION_SENDER)"
+
+    # The proxy toml carries copies of these; a stale copy talks to an old Relay.
+    local toml="$PROJECT_DIR/config/proxy/extension_proxy.$chain.docker.toml"
+    local dump="$PROJECT_DIR/config/$chain/deployed-addresses.json"
+
+    if [[ -f "$toml" ]]; then
+        local dbh dbp dbn dbu dbw note=""
+        dbh=$(toml_val "$toml" host); dbp=$(toml_val "$toml" port)
+        dbn=$(toml_val "$toml" database); dbu=$(toml_val "$toml" username)
+        dbw=$(toml_val "$toml" password)
+        # A shipped .example still holds <placeholders>; the proxy cannot connect.
+        case "$dbh$dbn$dbu$dbw" in *"<"*) note="  PLACEHOLDER — fill in the [db] block" ;; esac
+        [[ -n "$dbw" ]] || note="  no password set"
+        printf '  %-12s %s@%s:%s/%s%s\n' "indexer db" "${dbu:-<unset>}" "${dbh:-<unset>}" "${dbp:-?}" "${dbn:-<unset>}" "$note"
+    fi
+
+    if [[ -f "$toml" && -f "$dump" ]]; then
+        echo "  addresses    (proxy toml vs deployed-addresses.json)"
+        local k n tv dv st
+        while IFS=: read -r k n; do
+            [[ -n "$k" ]] || continue
+            tv=$(toml_val "$toml" "$k")
+            dv=$(jq -r --arg n "$n" '.[]|select(.name==$n)|.address' "$dump" 2>/dev/null | head -1)
+            if [[ "$(lower "$tv")" == "$(lower "$dv")" && -n "$tv" ]]; then st="ok"; else st="DRIFT"; fi
+            printf '    %-22s %-44s %s\n' "$k" "${tv:-<unset>}" "$st"
+        done <<EOF
+relay:Relay
+flare_systems_manager:FlareSystemsManager
+voter_registry:VoterRegistry
+EOF
+    fi
+
+    echo "  files"
+    for f in "$src" \
+             "config/$chain/deployed-addresses.json" \
+             "config/$chain/extension.env" \
+             "config/proxy/extension_proxy.$chain.docker.toml" \
+             "docker-compose.$chain.yaml"; do
+        printf '    %-50s %s\n' "$f" "$(mark "$PROJECT_DIR/$f")"
+    done
+}
+
 # What we build with, and how far behind upstream that is.
 show_versions() {
     local lang node proxy chain node_latest proxy_latest go_pin py_pin
@@ -131,6 +208,7 @@ show_versions() {
 case "$1" in
     -h|--help) usage; exit 0 ;;
     --list)    log "available chains:"; list_chains; exit 0 ;;
+    -s|--status)   log "status:"; show_status; exit 0 ;;
     -v|--versions) log "versions:"; show_versions; exit 0 ;;
 esac
 
@@ -138,6 +216,7 @@ CHAIN=""; LANGUAGE_ARG=""; SIMULATED=false
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --simulated) SIMULATED=true; shift ;;
+        --language)  LANGUAGE_ARG="${2:-}"; shift 2 ;;
         -*) die "unknown flag: $1 (try --help)" ;;
         *)
             if [[ -z "$CHAIN" ]]; then CHAIN="$1"
@@ -216,11 +295,15 @@ else
     if [[ "$IS_LOCAL" == "true" ]]; then
         set_kv LOCAL_MODE true
         set_kv SIMULATED_TEE true
+        set_kv CHAIN_ID 31337
         set_kv CHAIN_URL "http://127.0.0.1:8545"
+        # The devnet's own FTDC proxy, not a testnet one carried over from the donor.
+        set_kv NORMAL_PROXY_URL "http://localhost:6662"
         # Empty, not a testnet path: pre-build then auto-detects the sim_dump.
         set_kv ADDRESSES_FILE ""
     else
         set_kv LOCAL_MODE false
+        set_kv CHAIN_ID "$CHAIN_ID"
         set_kv CHAIN_URL "$RPC"
         set_kv ADDRESSES_FILE "./config/$CHAIN/deployed-addresses.json"
         set_kv NORMAL_PROXY_URL "https://tee-proxy-$CHAIN-1.flare.rocks"
@@ -243,10 +326,13 @@ if [[ "$SIMULATED" == "true" && "$IS_LOCAL" == "false" ]]; then
         log "created .env.local.$CHAIN (simulated TEE, local ext-proxy)"
     fi
     set_kv SIMULATED_TEE true "$SIM_ENV_FILE"
+    # Chain-derived, so forced on every activation, not just on creation.
+    [[ "$IS_LOCAL" == "true" ]] || set_kv CHAIN_ID "$CHAIN_ID" "$SIM_ENV_FILE"
     SOURCE_ENV="$SIM_ENV_FILE"
 else
     # The flag decides the mode; without it the chain is live.
     [[ "$IS_LOCAL" == "true" ]] || set_kv SIMULATED_TEE false "$ENV_FILE"
+    [[ "$IS_LOCAL" == "true" ]] || set_kv CHAIN_ID "$CHAIN_ID" "$ENV_FILE"
     SOURCE_ENV="$ENV_FILE"
 fi
 
@@ -260,12 +346,6 @@ elif [[ -f "$TOML_DOCKER" ]]; then
 else
     TOML_TEMPLATE="$PROJECT_DIR/config/proxy/extension_proxy.coston2.docker.toml.example"
     [[ -f "$TOML_TEMPLATE" ]] || die "${TOML_TEMPLATE#"$PROJECT_DIR"/} missing — nothing to template the proxy config from"
-
-    # Value of toml key $2 in file $1 (quotes/comments stripped); empty if unset.
-    toml_val() {
-        grep -E "^$2[[:space:]]*=" "$1" 2>/dev/null | head -1 \
-            | sed -E 's/^[^=]*=[[:space:]]*//; s/[[:space:]]+#.*$//' | tr -d '"' || true
-    }
 
     # Indexer creds are usually shared, so carry [db] from another chain and report it.
     DB_DONOR=""

@@ -36,21 +36,13 @@ fi
 CHAIN="${CHAIN_ARG:-${CHAIN:-}}"
 
 EXTENSION_ID="${EXTENSION_ID:-}"
-PROXY_PRIVATE_KEY="${PROXY_PRIVATE_KEY:-0x983760a4ebf75b2ac3a93531168a0f225d01e5dc6e3568adbd46233ba1fb4fa4}"
+PROXY_PRIVATE_KEY="${PROXY_PRIVATE_KEY:-983760a4ebf75b2ac3a93531168a0f225d01e5dc6e3568adbd46233ba1fb4fa4}"
 LOCAL_MODE="${LOCAL_MODE:-true}"
 LANGUAGE="${LANGUAGE:-go}"
 
-if [[ -z "$CHAIN" ]]; then
-    if [[ "$LOCAL_MODE" == "true" ]]; then
-        CHAIN="local"
-    else
-        CHAIN="coston2"
-    fi
-fi
+[[ -n "$CHAIN" ]] || { resolve_chain_default; }
 valid_chain "$CHAIN" || die "Unknown --chain value: $CHAIN (valid: ${CHAINS// /, })"
-CHAIN_CONFIG_DIR="$PROJECT_DIR/config/$CHAIN"
-mkdir -p "$CHAIN_CONFIG_DIR"
-export EXTENSION_CONFIG_DIR="$CHAIN_CONFIG_DIR"
+resolve_chain "$CHAIN"
 # tee-proxy tag for this chain; the compose image tag and the build arg both read it.
 PROXY_VERSION="${PROXY_VERSION:-$(sed -nE 's/^ARG TEE_PROXY_VERSION=//p' "$PROJECT_DIR/proxy/Dockerfile" | head -1)}"
 export PROXY_VERSION
@@ -73,13 +65,16 @@ fi
 [[ "$SIMULATED_TEE" == "true" ]] && MODE="${MODE:-1}" || MODE="${MODE:-0}"
 export MODE
 
-# LANGUAGE -> Dockerfile; docker-compose.yaml reads EXTENSION_DOCKERFILE by interpolation.
-case "$LANGUAGE" in
-    go)         export EXTENSION_DOCKERFILE="Dockerfile" ;;
-    python)     export EXTENSION_DOCKERFILE="python/Dockerfile" ;;
-    typescript) export EXTENSION_DOCKERFILE="typescript/Dockerfile" ;;
-    *) die "Unknown LANGUAGE: $LANGUAGE (valid: go, python, typescript)" ;;
-esac
+# Discovery is driven by <LANGUAGE>/language.env; no hardcoded list here.
+# docker-compose.yaml reads EXTENSION_DOCKERFILE by interpolation.
+source "$SCRIPT_DIR/lib/language.sh"
+load_language "$PROJECT_DIR" "$LANGUAGE" || die "could not resolve LANGUAGE"
+
+# --local builds and runs Go binaries in-process, so it cannot serve another language.
+if [[ "$USE_LOCAL" == "true" && "$LANGUAGE" != "go" ]]; then
+    die "--local only supports LANGUAGE=go (got '$LANGUAGE').
+  Use Docker Compose mode instead: ./scripts/start-services.sh --chain $CHAIN"
+fi
 
 [[ -n "$EXTENSION_ID" ]] || die "EXTENSION_ID not set. Run pre-build.sh first or set it manually."
 
@@ -173,7 +168,8 @@ if [[ "$USE_LOCAL" == "false" ]]; then
 
     log "Starting services with Docker Compose..."
 
-    # Dockerfile expects SOURCE_DATE_EPOCH for reproducible builds.
+    # Dockerfile expects SOURCE_DATE_EPOCH for reproducible builds; unset, its
+    # `touch -h -d @${SOURCE_DATE_EPOCH}` fails with "invalid date format '@'".
     if [[ -z "${SOURCE_DATE_EPOCH:-}" ]]; then
         if SOURCE_DATE_EPOCH=$(git -C "$PROJECT_DIR" log -1 --format=%ct 2>/dev/null) && [[ -n "$SOURCE_DATE_EPOCH" ]]; then
             export SOURCE_DATE_EPOCH
@@ -209,8 +205,23 @@ if [[ "$USE_LOCAL" == "false" ]]; then
         COMPOSE_FILES+=("-f" "$OVERLAY")
     fi
 
-    # --force-recreate is load-bearing: ext-proxy caches the node's TEE info at
-    # startup, so without it /info keeps serving a stale extensionId.
+    # Compose bind-mounts this as the proxy's config.toml; if missing, docker
+    # makes a directory there and `up` dies with an opaque rootfs error.
+    if [[ "$CHAIN" == "local" ]]; then
+        PROXY_CFG="extension_proxy.docker.toml"
+    else
+        PROXY_CFG="extension_proxy.$CHAIN.docker.toml"
+    fi
+    if [[ -d "$PROJECT_DIR/config/proxy/$PROXY_CFG" ]]; then
+        die "config/proxy/$PROXY_CFG is a directory — docker created it on an earlier run when the config was missing.
+  rm -rf config/proxy/$PROXY_CFG && cp config/proxy/$PROXY_CFG.example config/proxy/$PROXY_CFG"
+    elif [[ ! -f "$PROJECT_DIR/config/proxy/$PROXY_CFG" ]]; then
+        die "config/proxy/$PROXY_CFG not found (it is gitignored — a fresh clone only has the .example).
+  cp config/proxy/$PROXY_CFG.example config/proxy/$PROXY_CFG   # then fill in the [db] credentials"
+    fi
+
+    # --force-recreate is load-bearing: ext-proxy pins the node's teeId once at
+    # startup (result.SetIdentity is set-once) and rejects results from a new one.
     docker compose "${COMPOSE_FILES[@]}" up -d --build --force-recreate || die "docker compose up failed"
 
     E2E="$SCRIPT_DIR/e2e.sh"
@@ -241,11 +252,14 @@ if [[ "$USE_LOCAL" == "false" ]]; then
     echo ""
     echo -e "${CYAN}Services${NC}"
     echo "  redis, ext-proxy, extension-tee"
+    [[ "$TUNNEL_ACTIVE" == "true" ]] && echo "  cloudflared (tunnel)"
     echo "  Proxy URL: $EXT_PROXY_URL"
     echo ""
     echo -e "${CYAN}Commands${NC}"
     echo "  Logs:    docker compose ${COMPOSE_FILES[*]} logs -f"
     echo "  Stop:    ./scripts/stop-services.sh --chain $CHAIN"
+    # The tunnel survives stop-services.sh on purpose — killing it rotates the URL.
+    [[ "$TUNNEL_ACTIVE" == "true" ]] &&         echo "  Stop tunnel too: ./scripts/stop-services.sh --chain $CHAIN --tunnel"
     exit 0
 fi
 

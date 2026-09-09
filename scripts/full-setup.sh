@@ -12,6 +12,7 @@
 #   --chain <name>   local | coston | coston2 | songbird | flare (default: local)
 #   --local          run TEE + proxy as background Go processes instead of Docker
 #   --test           run scripts/test.sh after setup
+#   --tunnel         also start the shared cloudflared tunnel (project "tunnel")
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -24,11 +25,13 @@ warn() { echo -e "${YELLOW}[full-setup]${NC} $*"; }
 die()  { echo -e "${RED}[full-setup] ERROR:${NC} $*" >&2; exit 1; }
 
 RUN_TESTS=false
+USE_TUNNEL=false
 USE_LOCAL=false
 CHAIN_ARG=""
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --test) RUN_TESTS=true; shift ;;
+        --tunnel) USE_TUNNEL=true; shift ;;
         --local) USE_LOCAL=true; shift ;;
         --chain) [[ $# -ge 2 ]] || die "--chain requires a value (${CHAINS// /|})"
                  CHAIN_ARG="$2"; shift 2 ;;
@@ -36,6 +39,19 @@ while [[ $# -gt 0 ]]; do
         *) die "Unknown argument: $1" ;;
     esac
 done
+
+# Validate before anything with a side effect — the .env copy below is one.
+[[ -z "$CHAIN_ARG" ]] || valid_chain "$CHAIN_ARG" || die "Unknown --chain value: $CHAIN_ARG (valid: ${CHAINS// /, })"
+
+# --chain must activate its env BEFORE .env is loaded, or the flag switches the
+# chain while every other value still belongs to the previously active one.
+if [[ -n "$CHAIN_ARG" && -f "$PROJECT_DIR/.env.$CHAIN_ARG" ]]; then
+    cp "$PROJECT_DIR/.env.$CHAIN_ARG" "$PROJECT_DIR/.env"
+    log "Activated .env.$CHAIN_ARG → .env"
+elif [[ -n "$CHAIN_ARG" && "$CHAIN_ARG" != "local" ]]; then
+    warn "No .env.$CHAIN_ARG found — using the existing .env as-is, which may target a different chain."
+    warn "Run ./scripts/use-chain.sh $CHAIN_ARG to generate it (env, proxy toml, compose override)."
+fi
 
 # --- Resolve chain (flag > env > legacy LOCAL_MODE) ---
 if [[ -f "$PROJECT_DIR/.env" ]]; then
@@ -47,13 +63,7 @@ fi
 # Chain precedence: an explicit --chain wins; otherwise CHAIN from .env (set by
 # use-chain.sh); otherwise the legacy LOCAL_MODE default.
 CHAIN="${CHAIN_ARG:-${CHAIN:-}}"
-if [[ -z "$CHAIN" ]]; then
-    if [[ "${LOCAL_MODE:-true}" == "true" ]]; then
-        CHAIN="local"
-    else
-        CHAIN="coston2"
-    fi
-fi
+[[ -n "$CHAIN" ]] || { resolve_chain_default; }
 
 valid_chain "$CHAIN" || die "Unknown --chain value: $CHAIN (valid: ${CHAINS// /, })"
 if [[ "$CHAIN" == "local" ]]; then
@@ -72,7 +82,7 @@ log "Chain: $CHAIN"
 if [[ "$CHAIN" == "coston" ]]; then
     if ! (echo > /dev/tcp/127.0.0.1/3306) >/dev/null 2>&1; then
         warn "No service on 127.0.0.1:3306 — the ext-proxy needs a Coston indexer DB."
-        warn "Start it with: (cd ../../e2e/docker/coston && docker compose up -d coston-indexer-db coston-indexer)"
+        warn "Point the proxy at a reachable Coston indexer — see docs/deployment-steps.md."
     fi
 fi
 
@@ -96,6 +106,7 @@ echo -e "${CYAN}║  Phase 2: Start services             ║${NC}"
 echo -e "${CYAN}╚══════════════════════════════════════╝${NC}"
 START_ARGS=(--chain "$CHAIN")
 [[ "$USE_LOCAL" == "true" ]] && START_ARGS+=(--local)
+[[ "$USE_TUNNEL" == "true" ]] && START_ARGS+=(--tunnel)
 "$SCRIPT_DIR/start-services.sh" "${START_ARGS[@]}" || die "Failed to start services"
 
 # --- Phase 3: Post-build ---

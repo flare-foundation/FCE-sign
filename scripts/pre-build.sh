@@ -2,7 +2,7 @@
 # pre-build.sh — Deploy InstructionSender contract and register extension on-chain.
 #
 # Inputs (env vars):
-#   ADDRESSES_FILE  — path to deployed-addresses.json (auto-detected if unset)
+#   ADDRESSES_FILE  — path to deployed-addresses.json (from the chain table if unset)
 #   CHAIN_URL       — chain RPC URL (default: http://127.0.0.1:8545)
 #   DEPLOYMENT_PRIVATE_KEY — funded private key (default: Hardhat account)
 #

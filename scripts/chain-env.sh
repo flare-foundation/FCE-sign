@@ -5,9 +5,9 @@ CHAINS="local coston coston2 songbird flare"
 
 valid_chain() { [[ " $CHAINS " == *" ${1:-} "* ]]; }
 
-# Empty for local — its proxy config carries whatever the devnet was built with.
 chain_id_for() {
     case "${1:-}" in
+        local) echo 31337 ;;
         coston) echo 16 ;; coston2) echo 114 ;; songbird) echo 19 ;; flare) echo 14 ;;
         *) return 1 ;;
     esac
@@ -39,4 +39,13 @@ resolve_chain() {
     mkdir -p "$CHAIN_CONFIG_DIR"
     # Go tools read the per-chain dir through this.
     export EXTENSION_CONFIG_DIR="$CHAIN_CONFIG_DIR"
+}
+
+# Resolve CHAIN as every script here does: explicit wins, then legacy LOCAL_MODE.
+resolve_chain_default() {
+    local want="${1:-${CHAIN:-}}"
+    if [[ -z "$want" ]]; then
+        [[ "${LOCAL_MODE:-true}" == "true" ]] && want="local" || want="coston2"
+    fi
+    resolve_chain "$want"
 }

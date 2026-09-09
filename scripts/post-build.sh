@@ -7,7 +7,7 @@
 #   EXT_PROXY_URL       — extension proxy URL (auto-detected: :6674 for Docker, :6664 for local)
 #   NORMAL_PROXY_URL    — normal/FTDC proxy URL (default: http://localhost:6662)
 #   CHAIN_URL           — chain RPC URL (default: http://127.0.0.1:8545)
-#   ADDRESSES_FILE      — path to deployed-addresses.json (auto-detected if unset)
+#   ADDRESSES_FILE      — path to deployed-addresses.json (from the chain table if unset)
 #   TEE_VERSION         — version string (default: v0.1.0)
 #   LOCAL_MODE          — skip attestation (default: true)
 #   WAIT_TIMEOUT        — service wait timeout in seconds (default: 120)
