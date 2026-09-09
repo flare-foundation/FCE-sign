@@ -5,10 +5,17 @@ run needs a registered TEE.
 
 | Layer | Command | Needs |
 |---|---|---|
-| Python extension units | `cd python && python3 -m unittest discover -s tests -p 'test_*.py'` | nothing |
-| TypeScript extension units | `cd typescript && npm ci && npm test` | nothing |
+| Extension units, one language | `./scripts/test-unit.sh python` | nothing |
+| Extension units, every language | `./scripts/test-unit.sh --all` | nothing |
 | Deploy-tooling units | `cd go/tools && go test ./...` | nothing |
 | End-to-end round-trip | `bash ./scripts/test.sh` | running stack + registered TEE |
+
+`test-unit.sh` reads each language's `LANGUAGE_SETUP_CMD` / `LANGUAGE_TEST_CMD`
+from its `language.env`, so it has no per-language logic and a new language needs
+no change to it. `--skip-setup` reuses installed deps; the `go` target also runs
+`go/tools`, a separate module. Its venv/`python3` setup step is POSIX-only — on
+Windows run the suites directly: `cd python && python -m unittest discover -s
+tests -p 'test_*.py'`, `cd typescript && npm ci && npm test`.
 
 ## Extension units (Python / TypeScript)
 

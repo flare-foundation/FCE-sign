@@ -31,7 +31,7 @@ below.
 The build context is the repo root — no parent directory and no on-disk
 sibling repos. `go/go.mod` has no
 `replace` directive: it pins `tee-node v0.0.21` and the build fetches it from
-the network (verified against `go/go.sum`). The Go `Dockerfile` copies only
+the network (verified against `go/go.sum`). `go/Dockerfile` copies only
 `go/` and builds `./cmd/docker`.
 
 The Python and TypeScript Dockerfiles build from that same context. Instead of copying a local `tee-node`, they `git clone` it from

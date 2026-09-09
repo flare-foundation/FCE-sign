@@ -31,6 +31,12 @@ curl -s "$EXT_PROXY_URL/info" | jq '.machineData'
 ## 2. Is it actually reachable and elected
 
 ```bash
+./scripts/check-tee-machines.sh          # LIVE / STALE / UNREACHABLE / UNKNOWN per machine
+```
+
+For the raw on-chain list without the liveness check:
+
+```bash
 cd go/tools
 REG=$(jq -r '.[]|select(.name=="FlareTeeManager").address' "$ADDRESSES_FILE")
 go run ./cmd/query-tee -rpc "$CHAIN_URL" -reg "$REG" -ext "$((EXTENSION_ID))"

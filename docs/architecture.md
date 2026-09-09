@@ -44,12 +44,14 @@ one-shot binding trap in [deployment-steps.md](deployment-steps.md).
 
 ## Three interchangeable implementations
 
-`LANGUAGE` in `.env` picks which one runs in the TEE; `start-services.sh` maps it
-to `EXTENSION_DOCKERFILE`.
+`LANGUAGE` in `.env` picks which one runs in the TEE. A directory is an
+implementation iff it holds a `language.env` manifest — the scripts glob
+`*/language.env`, so adding a fourth language means adding that file plus a
+conforming Dockerfile, and no script changes.
 
 | Language | Source | Dockerfile | Reproducibility |
 |---|---|---|---|
-| Go (default) | [`go/`](../go/) | [`Dockerfile`](../Dockerfile) | bit-for-bit, cross-machine |
+| Go (default) | [`go/`](../go/) | [`go/Dockerfile`](../go/Dockerfile) | bit-for-bit, cross-machine |
 | Python | [`python/`](../python/) | [`python/Dockerfile`](../python/Dockerfile) | same-machine only |
 | TypeScript | [`typescript/`](../typescript/) | [`typescript/Dockerfile`](../typescript/Dockerfile) | same-machine only |
 
@@ -80,6 +82,9 @@ pairs. Cross-machine gaps and their consequence for attestation:
 | `run-test` | end-to-end UPDATE + SIGN round-trip with signature recovery |
 | `check-tee-state` | read-only diagnosis of proxy vs on-chain state |
 | `query-tee` | lists active TEE machines for an extension id |
+| `check-tee-machines.sh` | labels each registered machine LIVE / STALE / UNREACHABLE / UNKNOWN |
+| `update-tee-url.sh` | repoints a registered machine at a new proxy URL, no re-attestation |
+| `test-unit.sh` | runs each language's own suite via its `language.env` |
 | `verify-deploy` / `audit-deploy` | pre-flight and post-mortem checks |
 
 ## Runtime services

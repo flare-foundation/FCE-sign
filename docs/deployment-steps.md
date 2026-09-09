@@ -23,14 +23,21 @@ half your instructions route to a dead node and never complete (`/action/result`
 404s, the poll times out).
 
 ```bash
-# what is actually active for your extension
-REG=$(jq -r '.[]|select(.name=="FlareTeeManager").address' "$ADDRESSES_FILE")
-cd go/tools && go run ./cmd/query-tee -rpc "$CHAIN_URL" -reg "$REG" -ext "$((EXTENSION_ID))"
+./scripts/check-tee-machines.sh          # LIVE / STALE / UNREACHABLE / UNKNOWN per machine
 
 # pause a stale machine (owner only)
 CHAIN= cast send <FlareTeeManager> 'pause(address)' <staleTeeId> \
     --rpc-url "$CHAIN_URL" --private-key "$DEPLOYMENT_PRIVATE_KEY"
 ```
+
+`check-tee-machines.sh` asks each registered machine's own proxy which key it
+holds and compares it to the registered `teeId`. **`UNREACHABLE` is not `LIVE`** —
+a proxy that never answers cannot be compared, so the script reports no stale
+machines even when every one of them is dead. Treat a machine whose URL no longer
+resolves as stale.
+
+`UNKNOWN` means the machine registered with no URL at all — nothing to ask, and
+nothing will ever reach it.
 
 There is no `unpause` — recovery is `toProduction` with a fresh availability
 proof. **Never pause the live machine.** The live `teeId` is
@@ -271,7 +278,7 @@ Deeper checks and diagnosis: [testing-against-coston2.md](testing-against-coston
 |---|---|
 | Extension image | rebuild → new `codeHash` → `post-build.sh` → `test.sh` |
 | VM relaunch | new `teeId`: pause the stale machine, then `post-build.sh` |
-| Proxy URL rotated | re-register — the machine record still points at the old URL |
+| Proxy URL rotated | `./scripts/update-tee-url.sh` — one tx, no attestation; re-registering a long-running TEE trips `ChallengeExpired` |
 | `FlareTeeManager` diamond redeployed | `pre-build.sh --force` → send the new `EXTENSION_ID` to the VM operator → re-curl `/info` → `post-build.sh` → `test.sh` |
 
 ## Deploying from a fresh clone without re-minting

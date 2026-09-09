@@ -29,9 +29,10 @@ resolved service config to decide reuse-vs-recreate, so a differing
 
 | Situation | What `start-services.sh` does |
 |---|---|
+| `CHAIN=local` | Skips it — the devnet proxy is on localhost. `--tunnel` overrides |
 | No tunnel, `SIMULATED_TEE=true` | Starts it, waits for the URL, writes `EXT_PROXY_URL` |
 | Tunnel already running | Reuses it and adopts its URL — never restarts it |
-| `SIMULATED_TEE=false` | Leaves it alone entirely |
+| `SIMULATED_TEE=false` | Leaves it alone, unless `--tunnel` |
 | `--local` (host Go proxy on 6664) | Own project `tunnel-local`, so the shared URL is untouched |
 
 The target is host port **`6674`**, which `docker-compose.yaml` maps to the proxy
@@ -45,21 +46,24 @@ docker compose -f docker-compose.cloudflared.yaml logs cloudflared \
   | grep -o 'https://[a-z0-9-]*\.trycloudflare\.com' | tail -1
 ```
 
-Stop with `down`. `stop-services.sh --tunnel` forces the same in live mode.
+Stop with `down`. Both `start-services.sh --tunnel` and `stop-services.sh --tunnel`
+force the tunnel up or down in live mode.
 
 ## The URL is written on-chain at registration
 
 `EXT_PROXY_URL` only steers your local scripts. Flare's infra delivers to the URL
 stored in the `MachineManager`, written once when `post-build.sh` registers the
-machine — it is **not** rewritten for an already-registered machine, and this repo
-has no `updateTeeMachineSettings` helper.
+machine — it is **not** rewritten for an already-registered machine. So a rotated
+URL looks exactly like a dead TEE: the chain leg succeeds and every poll times out.
 
-So a rotated URL looks exactly like a dead TEE: the chain leg succeeds and every
-poll times out. Recovery is a fresh registration against the new URL, which on a
-long-running machine also means pausing the stale one first — see
-[deployment-steps.md](deployment-steps.md).
+```bash
+./scripts/update-tee-url.sh            # defaults to EXT_PROXY_URL from .env
+```
 
-Which is the whole argument for a stable hostname.
+Calls `MachineManager.updateTeeMachineSettings` directly — no attestation, one
+transaction, ledger untouched. A full re-registration would trip
+`ChallengeExpired` on a long-running TEE. This is the strongest argument for a
+stable hostname.
 
 ## Making the URL stable
 
