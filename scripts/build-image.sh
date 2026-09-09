@@ -23,6 +23,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+source "$SCRIPT_DIR/lib/language.sh"   # list_languages / load_language
 source "$SCRIPT_DIR/chain-env.sh"   # chain table: CHAINS, valid_chain
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; CYAN='\033[0;36m'; NC='\033[0m'
@@ -38,11 +39,11 @@ With no arguments it reads the active CHAIN + LANGUAGE from .env (set them with
 LANGUAGE is what drives the build; CHAIN is shown for confirmation only.
 
 Usage:
-  $0 [--language go|python|typescript] [--version <tag>] [--no-save] [--no-cache]
+  $0 [--language <lang>] [--version <tag>] [--no-save] [--no-cache]
   $0 --help
 
 Options:
-  --language, -l   Extension language. Default: LANGUAGE from .env, else go.
+  --language, -l   Extension language ($(list_languages "$PROJECT_DIR" | paste -sd'|' -)). Default: LANGUAGE from .env, else go.
   --version,  -v   Image tag + tar version. Default: TEE_VERSION from .env, else v0.1.0.
   --no-save        Build + tag only; skip writing the .tar.
   --no-cache       Pass --no-cache to docker build (clean rebuild).
@@ -79,12 +80,9 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-case "$LANGUAGE" in
-    go)         DOCKERFILE="Dockerfile" ;;
-    python)     DOCKERFILE="python/Dockerfile" ;;
-    typescript) DOCKERFILE="typescript/Dockerfile" ;;
-    *) die "unknown language: $LANGUAGE (valid: go, python, typescript)" ;;
-esac
+# Discovery is driven by <LANGUAGE>/language.env; no hardcoded list here.
+load_language "$PROJECT_DIR" "$LANGUAGE" || die "could not resolve LANGUAGE"
+DOCKERFILE="$EXTENSION_DOCKERFILE"
 
 IMAGE="sign-extension-${LANGUAGE}:${VERSION}"
 TAR="$PROJECT_DIR/sign-extension-${LANGUAGE}-${VERSION}.tar"
