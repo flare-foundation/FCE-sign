@@ -28,6 +28,9 @@ RUN_TESTS=false
 USE_TUNNEL=false
 USE_LOCAL=false
 CHAIN_ARG=""
+# Prints this script's own header block, so --help can never drift from it.
+usage() { sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'; }
+
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --test) RUN_TESTS=true; shift ;;
@@ -36,6 +39,7 @@ while [[ $# -gt 0 ]]; do
         --chain) [[ $# -ge 2 ]] || die "--chain requires a value (${CHAINS// /|})"
                  CHAIN_ARG="$2"; shift 2 ;;
         --chain=*) CHAIN_ARG="${1#--chain=}"; shift ;;
+        -h|--help) usage; exit 0 ;;
         *) die "Unknown argument: $1" ;;
     esac
 done
