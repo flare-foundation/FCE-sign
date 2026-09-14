@@ -8,9 +8,9 @@
 # image uses — no separate tee-node clone or replace directive is needed.
 # Override via build arg when bumping both sides together.
 
-ARG TEE_PROXY_VERSION=v0.0.18
+ARG TEE_PROXY_VERSION=v0.0.24
 
-FROM golang:1.25.1-alpine AS builder
+FROM golang:1.25.8-alpine AS builder
 
 RUN apk add --no-cache git
 
