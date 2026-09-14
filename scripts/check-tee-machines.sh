@@ -20,20 +20,25 @@ Usage:
   $(basename "$0")                  the chain from .env
   $(basename "$0") --chain coston   a specific chain
   $(basename "$0") --ext 0          only this extension id
+  $(basename "$0") --pause          pause each stale machine of yours, asking first
+  $(basename "$0") --pause --include-unreachable
+                                    also offer machines whose proxy did not answer
 
 A relaunched Confidential Space mints a new key but leaves the old machine
 active on-chain, and getRandomTeeIds routes to it anyway — those instructions
 404 forever. This asks each machine's own proxy which key it holds now and
-compares. Reports only: pause commands are printed, never run.
+compares. Reports only unless --pause is given; FTDC machines are never touched.
 EOF
 }
 
 TIMEOUT=12
-CHAIN_ARG=""; EXT_ARG=""
+CHAIN_ARG=""; EXT_ARG=""; PAUSE=false; INCLUDE_UNREACHABLE=false
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --chain) CHAIN_ARG="${2:-}"; shift 2 ;;
         --ext)   EXT_ARG="${2:-}"; shift 2 ;;
+        --pause) PAUSE=true; shift ;;
+        --include-unreachable) INCLUDE_UNREACHABLE=true; shift ;;
         -h|--help) usage; exit 0 ;;
         *) die "unknown argument: $1 (try --help)" ;;
     esac
@@ -51,9 +56,6 @@ ADDRESSES="$CHAIN_CONFIG_DIR/deployed-addresses.json"
 REG=$(jq -r '.[] | select(.name=="FlareTeeManager") | .address' "$ADDRESSES" | head -1)
 [[ -n "$REG" && "$REG" != "null" ]] || die "no FlareTeeManager address in $ADDRESSES"
 
-# cast reads CHAIN from the repo's .env as its own --chain flag, so pin it here.
-CAST_CHAIN=(--chain "$(chain_id_for "$CHAIN")")
-
 log "chain:    $CHAIN (id $(chain_id_for "$CHAIN"))"
 log "registry: $REG"
 
@@ -69,6 +71,17 @@ live_tee_id() {
 
 lc() { tr '[:upper:]' '[:lower:]' <<< "$1"; }
 
+# bytes32 form, middle-elided: 0x000...10336. Zero has nothing to elide.
+ext_display() {
+    local p
+    [[ "$1" == "0" ]] && { echo "0x0"; return; }
+    p=$(printf '%064x' "$1")
+    echo "0x${p:0:3}...${p: -5}"
+}
+
+# cast reads CHAIN from the repo's .env as its own --chain flag, so pin it here.
+CAST_CHAIN=(--chain "$(chain_id_for "$CHAIN")")
+
 # A proxy whose signing policy lags the chain's reward epoch answers 404 "no round".
 show_policy() {
     local fsm epoch url pol st
@@ -77,6 +90,7 @@ show_policy() {
     epoch=$(cast call "$fsm" "getCurrentRewardEpochId()(uint256)" \
               --rpc-url "$CHAIN_URL" "${CAST_CHAIN[@]}" 2>/dev/null | awk '{print $1}') || return 0
     [[ -n "$epoch" ]] || return 0
+    (( ${#URLS[@]} )) || return 0
     echo -e "\n${CYAN}=== signing policy ===${NC}"
     printf '  %-56s %s\n' "chain reward epoch" "$epoch"
     for url in "${URLS[@]}"; do
@@ -84,15 +98,15 @@ show_policy() {
         if [[ -z "$pol" ]]; then st="${YELLOW}unreachable${NC}"
         elif (( pol == epoch || pol == epoch + 1 )); then st="${GREEN}in sync${NC}"
         else st="${RED}OUT OF SYNC${NC}"; fi
-        printf '  %-56s %-6s %b\n' "$url" "${pol:--}" "$st"
+        printf '  %-56s %-6s %b\n' "$url" "${pol:-–}" "$st"
     done
 }
 
-STALE=(); URLS=()
+STALE=(); UNVERIFIED=(); URLS=()
 check_extension() {
     local ext="$1" label="$2" out line id url live n_live=0 n_stale=0 n_unk=0
     # query-tee -ext is an int64, so the call is decimal; the display stays hex.
-    echo -e "\n${CYAN}=== $label (extensionId=$(printf '0x%x' "$ext")) ===${NC}"
+    echo -e "\n${CYAN}=== $label (extensionId=$(ext_display "$ext")) ===${NC}"
     out=$(cd "$PROJECT_DIR/go/tools" && go run ./cmd/query-tee \
             -rpc "$CHAIN_URL" -reg "$REG" -ext "$ext" 2>&1) \
         || { warn "query failed for extensionId=$ext"; return 0; }
@@ -106,13 +120,13 @@ check_extension() {
         [[ " ${URLS[*]} " == *" $url "* ]] || URLS+=("$url")
         if ! live=$(live_tee_id "$url"); then
             printf '  %b%-10s%b %s  %s  (proxy unreachable)\n' "$YELLOW" "UNREACHABLE" "$NC" "$id" "$url"
-            n_unk=$((n_unk+1)); continue
+            UNVERIFIED+=("$ext|$id|$url"); n_unk=$((n_unk+1)); continue
         fi
         if [[ "$(lc "$id")" == "$live" ]]; then
             printf '  %b%-10s%b %s  %s\n' "$GREEN" "LIVE" "$NC" "$id" "$url"; n_live=$((n_live+1))
         else
             printf '  %b%-10s%b %s  %s\n' "$RED" "STALE" "$NC" "$id" "$url"
-            printf '             %bthat proxy now holds %s%b\n' "$YELLOW" "$live" "$NC"
+            printf '             %bthat URL now serves machine %s%b\n' "$YELLOW" "$live" "$NC"
             STALE+=("$ext|$id|$url"); n_stale=$((n_stale+1))
         fi
     done <<< "$out"
@@ -137,12 +151,19 @@ fi
 show_policy
 
 echo
-if (( ${#STALE[@]} == 0 )); then
+TARGETS=("${STALE[@]:+${STALE[@]}}")
+if [[ "$INCLUDE_UNREACHABLE" == "true" ]]; then
+    TARGETS+=("${UNVERIFIED[@]:+${UNVERIFIED[@]}}")
+fi
+
+if (( ${#TARGETS[@]} == 0 )); then
     log "no stale machines found"
+    # An unreachable machine may be a dead tunnel or just a restart — you decide.
+    (( ${#UNVERIFIED[@]} )) && log "${#UNVERIFIED[@]} unverified: re-run with --pause --include-unreachable to act on them"
     exit 0
 fi
 
-echo -e "${RED}=== ${#STALE[@]} stale machine(s) ===${NC}"
+echo -e "${RED}=== ${#TARGETS[@]} machine(s) to review ===${NC}"
 cat <<EOF
 
 Pausing is IRREVERSIBLE: there is no unpause, only toProduction with a fresh
@@ -150,14 +171,25 @@ availability proof. Check each address against the LIVE rows above before runnin
 anything — pausing the live machine takes the extension down.
 
 EOF
-for entry in "${STALE[@]}"; do
+for entry in "${TARGETS[@]}"; do
     IFS='|' read -r ext id url <<< "$entry"
     if [[ "$ext" == "0" ]]; then
         echo "  # $id ($url) — extensionId=0 is Flare's FTDC infrastructure."
         echo "  # Not yours to pause: report it to whoever operates $CHAIN."
+    elif [[ "$PAUSE" == "true" ]]; then
+        [[ -n "${DEPLOYMENT_PRIVATE_KEY:-}" ]] || die "--pause needs DEPLOYMENT_PRIVATE_KEY"
+        why="key does not match"
+        [[ " ${UNVERIFIED[*]:-} " == *" $entry "* ]] && why="proxy unreachable — key NOT verified"
+        read -r -p "  pause $id ($url) — $why? this cannot be undone [y/N] " answer || answer=""
+        if [[ "$answer" == "y" || "$answer" == "Y" ]]; then
+            cast send "$REG" 'pause(address)' "$id" --rpc-url "$CHAIN_URL" "${CAST_CHAIN[@]}" --private-key "$DEPLOYMENT_PRIVATE_KEY"
+        else
+            echo "  skipped $id"
+        fi
     else
         echo "  cast send $REG 'pause(address)' $id \\"
         echo "      --rpc-url $CHAIN_URL ${CAST_CHAIN[*]} --private-key \$DEPLOYMENT_PRIVATE_KEY"
+        echo "  (or re-run with --pause to be asked about each one)"
     fi
     echo
 done
