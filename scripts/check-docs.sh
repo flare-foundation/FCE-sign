@@ -81,7 +81,7 @@ done < <(grep -ohE '0x[0-9a-fA-F]+' "$DOCS"/*.md | sort -u)
 # Every json tag shown in a doc code block must exist in the source. Scaffold
 # docs describe the upstream Hello World example, so they only have to match in
 # the scaffold repo itself — identified by its conformance fixtures.
-TAG_DOCS=()
+TAG_DOCS=(grep -ohE 'json:"[a-zA-Z0-9_]+"' /dev/null)
 for f in "$DOCS"/*.md; do
     if [[ ! -d "$SRC/testdata/conformance" ]]; then
         case " $SCAFFOLD " in *" $(basename "$f") "*) continue ;; esac
@@ -91,7 +91,7 @@ done
 while read -r t; do
     grep -rqF "$t" --include='*.go' --include='*.py' --include='*.ts' "$SRC" \
         || err "docs show $t — no such field in the source"
-done < <(grep -ohE 'json:"[a-zA-Z0-9_]+"' "${TAG_DOCS[@]}" | sort -u)
+done < <("${TAG_DOCS[@]}" | sort -u)
 
 # Scripts and tools named in docs must exist here, not just in a sibling.
 while read -r c; do
