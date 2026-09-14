@@ -11,9 +11,23 @@ RED='\033[0;31m'; GREEN='\033[0;32m'; CYAN='\033[0;36m'; NC='\033[0m'
 log()  { echo -e "${GREEN}[start-services]${NC} $*"; }
 die()  { echo -e "${RED}[start-services] ERROR:${NC} $*" >&2; exit 1; }
 
+# write_kv <file> <key> <value> — replace or append KEY=VALUE.
+write_kv() {
+    local f="$1" k="$2" v="$3"
+    [[ -f "$f" ]] || return 0
+    if grep -q "^$k=" "$f"; then
+        sed -i.bak "s|^$k=.*|$k=$v|" "$f" && rm -f "$f.bak"
+    else
+        printf '%s=%s\n' "$k" "$v" >> "$f"
+    fi
+}
+
 USE_LOCAL=false
 USE_TUNNEL=false
 CHAIN_ARG=""
+# Prints this script's own header block, so --help can never drift from it.
+usage() { sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'; }
+
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --local) USE_LOCAL=true; shift ;;
@@ -21,6 +35,7 @@ while [[ $# -gt 0 ]]; do
         --chain) [[ $# -ge 2 ]] || die "--chain requires a value (${CHAINS// /|})"
                  CHAIN_ARG="$2"; shift 2 ;;
         --chain=*) CHAIN_ARG="${1#--chain=}"; shift ;;
+        -h|--help) usage; exit 0 ;;
         *) die "Unknown argument: $1" ;;
     esac
 done
@@ -31,12 +46,22 @@ if [[ -f "$PROJECT_DIR/.env" ]]; then
     set +a
 fi
 
+# Dockerfiles build GOARCH=amd64; without this an arm64 host pulls arm64 bases
+# and the container dies with "exec format error". A user's own value wins.
+export DOCKER_DEFAULT_PLATFORM="${DOCKER_DEFAULT_PLATFORM:-linux/amd64}"
+
 # Chain precedence: an explicit --chain wins; otherwise use CHAIN from .env
 # (set by use-chain.sh); otherwise fall back to the LOCAL_MODE default below.
 CHAIN="${CHAIN_ARG:-${CHAIN:-}}"
 
 EXTENSION_ID="${EXTENSION_ID:-}"
-PROXY_PRIVATE_KEY="${PROXY_PRIVATE_KEY:-983760a4ebf75b2ac3a93531168a0f225d01e5dc6e3568adbd46233ba1fb4fa4}"
+# Per-clone proxy key, persisted so the proxy id stays stable across restarts.
+if [[ -z "${PROXY_PRIVATE_KEY:-}" ]]; then
+    PROXY_PRIVATE_KEY=$(openssl rand -hex 32) || die "openssl is required to generate PROXY_PRIVATE_KEY"
+    write_kv "$PROJECT_DIR/.env" PROXY_PRIVATE_KEY "$PROXY_PRIVATE_KEY"
+    log "Generated a PROXY_PRIVATE_KEY into .env (local proxy signing identity)."
+fi
+export PROXY_PRIVATE_KEY
 LOCAL_MODE="${LOCAL_MODE:-true}"
 LANGUAGE="${LANGUAGE:-go}"
 
@@ -84,28 +109,27 @@ log "Local mode:   $LOCAL_MODE"
 log "Language:     $LANGUAGE ($EXTENSION_DOCKERFILE)"
 
 # --- Docker Compose mode (default) ---
-# Synced before the other containers so EXT_PROXY_URL is public by the time
-# post-build.sh registers it. Simulated mode owns the tunnel; live mode never touches it.
+# Synced first so EXT_PROXY_URL is public before post-build.sh registers it.
 TUNNEL_ACTIVE=false
 sync_tunnel() {
     local cf_compose="$PROJECT_DIR/docker-compose.cloudflared.yaml"
-    local -a proj=()   # empty → project "tunnel", from the compose file's `name:`
+    local -a proj=(docker compose)   # no -p → project "tunnel", from the compose file
     [[ -f "$cf_compose" ]] || die "$cf_compose not found — see docs/cloudflared.md"
 
     if [[ "$USE_LOCAL" == "true" ]]; then
         # Host Go proxy is on 6664: a different origin would recreate the shared
         # tunnel and rotate everyone's URL, so local mode gets its own project.
-        proj=(-p tunnel-local)
+        proj+=(-p tunnel-local)
         export TUNNEL_TARGET="http://host.docker.internal:6664"
     elif [[ -n "${TUNNEL_TARGET:-}" ]]; then
         log "NOTE: TUNNEL_TARGET is set — this recreates the shared 'tunnel' container."
     fi
 
-    if docker compose "${proj[@]}" -f "$cf_compose" ps -q cloudflared 2>/dev/null | grep -q .; then
+    if "${proj[@]}" -f "$cf_compose" ps -q cloudflared 2>/dev/null | grep -q .; then
         log "Cloudflare tunnel already running — reusing it."
     else
         log "Starting the Cloudflare tunnel (first, before the stack)..."
-        docker compose "${proj[@]}" -f "$cf_compose" up -d || die "Failed to start cloudflared"
+        "${proj[@]}" -f "$cf_compose" up -d || die "Failed to start cloudflared"
     fi
     TUNNEL_ACTIVE=true
 
@@ -117,39 +141,30 @@ sync_tunnel() {
 
     # A restarted container keeps its old logs, so scan only from this start.
     local cid started
-    local -a since=()
-    cid=$(docker compose "${proj[@]}" -f "$cf_compose" ps -q cloudflared 2>/dev/null | head -1 || true)
+    local -a since=(logs)
+    cid=$("${proj[@]}" -f "$cf_compose" ps -q cloudflared 2>/dev/null | head -1 || true)
     started=$(docker inspect -f '{{.State.StartedAt}}' "$cid" 2>/dev/null | cut -c1-19 || true)
-    [[ -n "$started" ]] && since=(--since "${started}Z")
+    [[ -n "$started" ]] && since+=(--since "${started}Z")
 
     log "Reading the quick-tunnel URL..."
     local url="" i
     for ((i = 0; i < 30; i++)); do
         # `|| true` is load-bearing: grep exits 1 until the URL appears.
-        url=$(docker compose "${proj[@]}" -f "$cf_compose" logs "${since[@]}" cloudflared 2>/dev/null \
+        url=$("${proj[@]}" -f "$cf_compose" "${since[@]}" cloudflared 2>/dev/null \
               | grep -o 'https://[a-z0-9-]*\.trycloudflare\.com' | tail -1 || true)
         [[ -n "$url" ]] && break
         sleep 1
     done
-    [[ -n "$url" ]] || die "cloudflared printed no *.trycloudflare.com URL within 30s.\n  Check: docker compose ${proj[*]} -f $cf_compose logs cloudflared"
+    [[ -n "$url" ]] || die "cloudflared printed no *.trycloudflare.com URL within 30s.\n  Check: ${proj[*]} -f $cf_compose logs cloudflared"
 
     export EXT_PROXY_URL="$url"
     # post-build.sh and test.sh re-source .env, so the file is how the URL reaches
     # them; the per-chain source is updated too so use-chain.sh keeps it.
-    write_proxy_url "$PROJECT_DIR/.env" "$url"
-    [[ -n "${SOURCE_ENV_FILE:-}" && -f "${SOURCE_ENV_FILE:-}" ]] && write_proxy_url "$SOURCE_ENV_FILE" "$url"
+    write_kv "$PROJECT_DIR/.env" EXT_PROXY_URL "$url"
+    [[ -n "${SOURCE_ENV_FILE:-}" && -f "${SOURCE_ENV_FILE:-}" ]] && write_kv "$SOURCE_ENV_FILE" EXT_PROXY_URL "$url"
     log "Tunnel URL: $url  (written to .env)"
 }
 
-write_proxy_url() {
-    local f="$1" url="$2"
-    [[ -f "$f" ]] || return 0
-    if grep -q '^EXT_PROXY_URL=' "$f"; then
-        sed -i "s|^EXT_PROXY_URL=.*|EXT_PROXY_URL=$url|" "$f"
-    else
-        printf 'EXT_PROXY_URL=%s\n' "$url" >> "$f"
-    fi
-}
 
 # Simulated mode owns the tunnel and starts it first; live mode never touches it.
 if [[ "$CHAIN" == "local" && "$USE_TUNNEL" != "true" ]]; then
@@ -186,10 +201,10 @@ if [[ "$USE_LOCAL" == "false" ]]; then
             PROXY_DOCKERFILE="$PROJECT_DIR/proxy/Dockerfile"
             [[ -f "$PROXY_DOCKERFILE" ]] || die "Image $PROXY_IMAGE not found and proxy Dockerfile missing at $PROXY_DOCKERFILE.
   Either set REGISTRY in .env to pull from a remote registry, or restore proxy/Dockerfile."
-            BUILD_ARGS=()
+            BUILD_ARGS=(docker build -f "$PROXY_DOCKERFILE")
             [[ -n "${PROXY_VERSION:-}" ]] && BUILD_ARGS+=(--build-arg "TEE_PROXY_VERSION=$PROXY_VERSION")
             log "Building $PROXY_IMAGE from $PROXY_DOCKERFILE (self-cloning, no siblings)..."
-            docker build -f "$PROXY_DOCKERFILE" "${BUILD_ARGS[@]+"${BUILD_ARGS[@]}"}" -t "$PROXY_IMAGE" "$PROJECT_DIR/proxy"                 || die "Failed to build tee-proxy image"
+            "${BUILD_ARGS[@]}" -t "$PROXY_IMAGE" "$PROJECT_DIR/proxy"                 || die "Failed to build tee-proxy image"
             log "$PROXY_IMAGE built successfully"
         else
             log "$PROXY_IMAGE already exists (use 'docker rmi $PROXY_IMAGE' to force rebuild)"

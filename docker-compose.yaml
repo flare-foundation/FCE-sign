@@ -24,7 +24,7 @@ services:
     volumes:
       - ./config/proxy/extension_proxy.docker.toml:/app/config/config.toml:ro
     environment:
-      - PROXY_PRIVATE_KEY=${PROXY_PRIVATE_KEY:-983760a4ebf75b2ac3a93531168a0f225d01e5dc6e3568adbd46233ba1fb4fa4}
+      - PROXY_PRIVATE_KEY=${PROXY_PRIVATE_KEY:?unset — run scripts/start-services.sh, which generates one into .env}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     ports:
@@ -48,11 +48,11 @@ services:
       # and the chain itself. Defaults to Coston2 (114) like the base proxy
       # config; the coston override sets 16. Override via CHAIN_ID in .env.
       - CHAIN_ID=${CHAIN_ID:-114}
-      - INITIAL_OWNER=${INITIAL_OWNER:-0xF4E021377420Afe90c1A7D2b8968904946633a64}
+      - INITIAL_OWNER=${INITIAL_OWNER:?unset — set it in .env (use-chain.sh writes it)}
       # TEE governance the node signs with. Must match what set-governance
       # registers on-chain (post-build reads the same vars). Defaults to the
       # deployer (INITIAL_OWNER) as sole signer, threshold 1; override in .env.
-      - GOVERNANCE_SIGNERS=${GOVERNANCE_SIGNERS:-${INITIAL_OWNER:-0xF4E021377420Afe90c1A7D2b8968904946633a64}}
+      - GOVERNANCE_SIGNERS=${GOVERNANCE_SIGNERS:-${INITIAL_OWNER}}
       - GOVERNANCE_THRESHOLD=${GOVERNANCE_THRESHOLD:-1}
       - PROXY_URL=http://ext-proxy:6663
       - CONFIG_PORT=5501
