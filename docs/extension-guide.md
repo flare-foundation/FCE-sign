@@ -31,7 +31,7 @@ Your extension controls steps 1 (the contract) and 6 (the action handler). Every
 │  contracts/InstructionSender.sol   On-chain entry   │
 │  <lang> config                     OPType constants │
 │  <lang> handlers                   Action handlers  │
-│  go/tools/cmd/run-test/main.go        E2E tests        │
+│  go/tools/cmd/run-test/main.go     E2E tests        │
 └─────────────────────────────────────────────────────┘
 
 ┌─────────────────────────────────────────────────────┐
@@ -40,8 +40,8 @@ Your extension controls steps 1 (the contract) and 6 (the action handler). Every
 │  <lang> framework layer            Server, routing  │
 │  buildResult() / envelope          Result builder   │
 │  scripts/*                         Build/deploy     │
-│  go/tools/cmd/deploy-contract/        Deployment       │
-│  go/tools/cmd/register-*/             Registration     │
+│  go/tools/cmd/deploy-contract/     Deployment       │
+│  go/tools/cmd/register-*/          Registration     │
 └─────────────────────────────────────────────────────┘
 ```
 

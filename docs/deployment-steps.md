@@ -24,17 +24,16 @@ half your instructions route to a dead node and never complete (`/action/result`
 
 ```bash
 ./scripts/check-tee-machines.sh          # LIVE / STALE / UNREACHABLE / UNKNOWN per machine
-
-# pause a stale machine (owner only)
-CHAIN= cast send <FlareTeeManager> 'pause(address)' <staleTeeId> \
-    --rpc-url "$CHAIN_URL" --private-key "$DEPLOYMENT_PRIVATE_KEY"
+./scripts/check-tee-machines.sh --pause  # confirm each stale machine, then pause it
+./scripts/check-tee-machines.sh --pause --include-unreachable   # also offer the unanswered
 ```
 
 `check-tee-machines.sh` asks each registered machine's own proxy which key it
 holds and compares it to the registered `teeId`. **`UNREACHABLE` is not `LIVE`** —
 a proxy that never answers cannot be compared, so the script reports no stale
-machines even when every one of them is dead. Treat a machine whose URL no longer
-resolves as stale.
+machines even when every one of them is dead. `--include-unreachable` offers those
+too, one prompt each; it needs `DEPLOYMENT_PRIVATE_KEY` and never touches FTDC
+(`extensionId=0`) machines.
 
 `UNKNOWN` means the machine registered with no URL at all — nothing to ask, and
 nothing will ever reach it.

@@ -30,13 +30,13 @@ below.
 
 The build context is the repo root — no parent directory and no on-disk
 sibling repos. `go/go.mod` has no
-`replace` directive: it pins `tee-node v0.0.21` and the build fetches it from
+`replace` directive: it pins `tee-node` (version in `go/go.mod`) and fetches it from
 the network (verified against `go/go.sum`). `go/Dockerfile` copies only
 `go/` and builds `./cmd/docker`.
 
 The Python and TypeScript Dockerfiles build from that same context. Instead of copying a local `tee-node`, they `git clone` it from
 GitHub at build time (pinned via the `TEE_NODE_VERSION` build arg, default
-`v0.0.21`) to compile the `./cmd/extension` server binary, then copy in just
+in each Dockerfile) to compile the `./cmd/extension` server binary, then copy in just
 their own `python/` or `typescript/` source. `scripts/start-services.sh` selects
 the per-language Dockerfile via `EXTENSION_DOCKERFILE`.
 

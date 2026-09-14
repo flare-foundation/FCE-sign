@@ -1,13 +1,16 @@
 # Testing
 
-Four independent layers. Unit suites need no chain and no Docker; the end-to-end
-run needs a registered TEE.
+Independent layers. Unit and check suites need no chain; the end-to-end run needs
+a registered TEE.
 
 | Layer | Command | Needs |
 |---|---|---|
 | Extension units, one language | `./scripts/test-unit.sh python` | nothing |
 | Extension units, every language | `./scripts/test-unit.sh --all` | nothing |
 | Deploy-tooling units | `cd go/tools && go test ./...` | nothing |
+| Dependency pin consistency | `./scripts/check-versions.sh` | nothing |
+| Script portability (macOS/bash 3.2) | `./scripts/check-portability.sh` | Docker for the bash 3.2 layer |
+| Docs standard | `./scripts/check-docs.sh` | nothing |
 | End-to-end round-trip | `bash ./scripts/test.sh` | running stack + registered TEE |
 
 `test-unit.sh` reads each language's `LANGUAGE_SETUP_CMD` / `LANGUAGE_TEST_CMD`
