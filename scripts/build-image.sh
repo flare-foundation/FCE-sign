@@ -61,6 +61,10 @@ if [[ -f "$PROJECT_DIR/.env" ]]; then
 else
     log "No .env found — using defaults (run ./scripts/use-chain.sh first to pick chain + language)."
 fi
+
+# Dockerfiles build GOARCH=amd64; without this an arm64 host pulls arm64 bases
+# and the container dies with "exec format error". A user's own value wins.
+export DOCKER_DEFAULT_PLATFORM="${DOCKER_DEFAULT_PLATFORM:-linux/amd64}"
 CHAIN="${CHAIN:-}"
 LANGUAGE="${LANGUAGE:-go}"
 VERSION="${TEE_VERSION:-v0.1.0}"

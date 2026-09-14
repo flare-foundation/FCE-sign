@@ -28,6 +28,9 @@ die()  { echo -e "${RED}[stop-services] ERROR:${NC} $*" >&2; exit 1; }
 USE_LOCAL=false
 USE_TUNNEL=false
 CHAIN_ARG=""
+# Prints this script's own header block, so --help can never drift from it.
+usage() { sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'; }
+
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --local) USE_LOCAL=true; shift ;;
@@ -35,6 +38,7 @@ while [[ $# -gt 0 ]]; do
         --chain) [[ $# -ge 2 ]] || die "--chain requires a value (${CHAINS// /|})"
                  CHAIN_ARG="$2"; shift 2 ;;
         --chain=*) CHAIN_ARG="${1#--chain=}"; shift ;;
+        -h|--help) usage; exit 0 ;;
         *) die "Unknown argument: $1" ;;
     esac
 done
@@ -77,14 +81,14 @@ fi
 # container, so tearing it down rotates their URL too.
 CF_COMPOSE="$PROJECT_DIR/docker-compose.cloudflared.yaml"
 if [[ -f "$CF_COMPOSE" ]]; then
-    CF_PROJ=()
-    [[ "$USE_LOCAL" == "true" ]] && CF_PROJ=(-p tunnel-local)
+    CF_PROJ=(docker compose)
+    [[ "$USE_LOCAL" == "true" ]] && CF_PROJ+=(-p tunnel-local)
     if [[ "$USE_TUNNEL" == "true" || "${SIMULATED_TEE:-true}" == "true" ]]; then
-        if docker compose "${CF_PROJ[@]}" -f "$CF_COMPOSE" ps -q cloudflared 2>/dev/null | grep -q .; then
+        if "${CF_PROJ[@]}" -f "$CF_COMPOSE" ps -q cloudflared 2>/dev/null | grep -q .; then
             log "Stopping the Cloudflare tunnel (last)..."
-            docker compose "${CF_PROJ[@]}" -f "$CF_COMPOSE" down || log "WARNING: failed to stop cloudflared"
+            "${CF_PROJ[@]}" -f "$CF_COMPOSE" down || log "WARNING: failed to stop cloudflared"
         fi
-    elif docker compose "${CF_PROJ[@]}" -f "$CF_COMPOSE" ps -q cloudflared 2>/dev/null | grep -q .; then
+    elif "${CF_PROJ[@]}" -f "$CF_COMPOSE" ps -q cloudflared 2>/dev/null | grep -q .; then
         log "Leaving the Cloudflare tunnel running (pass --tunnel to stop it)."
     fi
 fi
