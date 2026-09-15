@@ -16,7 +16,7 @@
 # (v0.0.21-0.<timestamp>-<sha12>) and are NOT git tags. `git clone --branch`
 # cannot resolve a SHA, and `git fetch <sha>` needs a full 40-char SHA plus
 # server-side allowAnySHA1InWant. A blobless partial clone followed by checkout
-# handles tags and abbreviated SHAs alike.
+# handles tags and abbreviated SHAs alike — see docker/node-base.Dockerfile.
 
 # Resolve the extension module's go.mod. Works both before and after the Go
 # implementation moves into go/ (Phase 1), so this file needs no update.

@@ -2,11 +2,12 @@
 # so no local sibling repos are needed.
 #
 # TEE_PROXY_VERSION MUST stay aligned with the extension's Go-module pins
-# (go/tools/go.mod): tee-proxy v0.0.18. tee-proxy's own go.mod transitively pins
+# (go/tools/go.mod): tee-proxy v0.0.24. tee-proxy's own go.mod transitively pins
 # the matching tee-node and go-flare-common line, so building it with
 # `go mod download` pulls the exact governance-aware node code the extension-tee
 # image uses — no separate tee-node clone or replace directive is needed.
 # Override via build arg when bumping both sides together.
+# v0.0.18 and earlier cannot advance signing policies.
 
 ARG TEE_PROXY_VERSION=v0.0.24
 
@@ -29,7 +30,8 @@ FROM alpine:3.21
 WORKDIR /app
 
 COPY --from=builder /app/tee-proxy/main .
-COPY --from=builder /app/tee-proxy/config.example.toml ./config/config.toml
+# v0.0.19+ moved this off the repo root. Compose bind-mounts the real config over it.
+COPY --from=builder /app/tee-proxy/config/config.example.toml ./config/config.toml
 
 RUN addgroup -g 1001 -S appgroup && \
     adduser -u 1001 -S appuser -G appgroup

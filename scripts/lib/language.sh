@@ -10,7 +10,7 @@
 # language. Adding a language means creating <dir>/language.env plus a
 # conforming Dockerfile — no script in this repo needs to change.
 #
-# See docs/architecture.md.
+# See docs/extension-contract.md §8.
 
 # list_languages <project_dir> — print available language directory names.
 list_languages() {
@@ -37,7 +37,7 @@ load_language() {
         available="$(list_languages "$root" | tr '\n' ' ')"
         echo "[language] ERROR: unknown LANGUAGE '$lang' — no $lang/language.env found." >&2
         echo "[language]        Available: ${available:-<none>}" >&2
-        echo "[language]        To add one, see docs/architecture.md." >&2
+        echo "[language]        To add one, see docs/extension-contract.md §8." >&2
         return 1
     fi
 
