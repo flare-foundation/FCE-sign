@@ -1,18 +1,22 @@
 #!/usr/bin/env bash
 # pre-build.sh — Deploy InstructionSender contract and register extension on-chain.
 #
+# Usage: ./scripts/pre-build.sh [chain] [--force]
+#   chain — local | coston | coston2 | songbird | flare (default: from .env / LOCAL_MODE)
+#
 # Inputs (env vars):
 #   ADDRESSES_FILE  — path to deployed-addresses.json (auto-detected if unset)
 #   CHAIN_URL       — chain RPC URL (default: http://127.0.0.1:8545)
 #   DEPLOYMENT_PRIVATE_KEY — funded private key (default: Hardhat account)
 #
 # Outputs:
-#   config/extension.env — EXTENSION_ID and INSTRUCTION_SENDER
-#   config/deploy.log    — stderr from Go deploy commands
+#   config/<chain>/extension.env — EXTENSION_ID and INSTRUCTION_SENDER
+#   config/<chain>/deploy.log    — output from the Go deploy commands
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+source "$SCRIPT_DIR/chain-env.sh"   # chain table + resolve_chain
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; CYAN='\033[0;36m'; NC='\033[0m'
 log()  { echo -e "${GREEN}[pre-build]${NC} $*"; }
@@ -31,21 +35,32 @@ if [[ -n "$ADDRESSES_FILE" && "$ADDRESSES_FILE" != /* ]]; then
     ADDRESSES_FILE="$PROJECT_DIR/$ADDRESSES_FILE"
 fi
 CHAIN_URL="${CHAIN_URL:-http://127.0.0.1:8545}"
-CONFIG_OUTPUT="$PROJECT_DIR/config/extension.env"
-LOG_FILE="$PROJECT_DIR/config/deploy.log"
+
+# --- Parse args: an optional positional chain, plus --force ---
+FORCE=0
+CHAIN_ARG=""
+for arg in "$@"; do
+    case "$arg" in
+        --force) FORCE=1 ;;
+        *) CHAIN_ARG="$arg" ;;
+    esac
+done
+if [[ "${PRE_BUILD_FORCE:-0}" == "1" ]]; then
+    FORCE=1
+fi
+
+# Chain arg overrides whatever .env says (source .env ran above).
+resolve_chain_default "$CHAIN_ARG"
+CONFIG_OUTPUT="$(extension_env_path)"
+LOG_FILE="$CHAIN_CONFIG_DIR/deploy.log"
 
 # Auto-detect addresses file
 if [[ -z "$ADDRESSES_FILE" ]]; then
-    LOCAL_MODE="${LOCAL_MODE:-true}"
-    CHAIN="${CHAIN:-}"
-    if [[ -z "$CHAIN" ]]; then
-        [[ "$LOCAL_MODE" == "true" ]] && CHAIN="local" || CHAIN="coston2"
+    if [[ "$CHAIN" != "local" ]]; then
+        candidate="$PROJECT_DIR/config/$CHAIN/deployed-addresses.json"
+    else
+        candidate=""
     fi
-    case "$CHAIN" in
-        coston)  candidate="$PROJECT_DIR/config/coston/deployed-addresses.json" ;;
-        coston2) candidate="$PROJECT_DIR/config/coston2/deployed-addresses.json" ;;
-        *)       candidate="" ;;
-    esac
     if [[ -n "$candidate" && -f "$candidate" ]]; then
         ADDRESSES_FILE="$(cd "$(dirname "$candidate")" && pwd)/$(basename "$candidate")"
     fi
@@ -69,6 +84,7 @@ fi
 [[ -f "$ADDRESSES_FILE" ]] || die "Addresses file not found: $ADDRESSES_FILE"
 ADDRESSES_FILE="$(cd "$(dirname "$ADDRESSES_FILE")" && pwd)/$(basename "$ADDRESSES_FILE")"
 
+log "Chain:          $CHAIN"
 log "Chain URL:      $CHAIN_URL"
 log "Addresses file: $ADDRESSES_FILE"
 
@@ -78,26 +94,20 @@ log "Addresses file: $ADDRESSES_FILE"
 # path) the TEE record is permanently bound to whichever extension it was first
 # registered against, so a re-run orphans the existing TEE from the new
 # InstructionSender (test.sh then reverts with MachineManager.TooMany).
-FORCE=0
-for arg in "$@"; do
-    [[ "$arg" == "--force" ]] && FORCE=1
-done
-if [[ "${PRE_BUILD_FORCE:-0}" == "1" ]]; then
-    FORCE=1
-fi
 if [[ -f "$CONFIG_OUTPUT" ]] && grep -q "^EXTENSION_ID=" "$CONFIG_OUTPUT" 2>/dev/null && [[ "$FORCE" != "1" ]]; then
-    # A valid extension.env already exists. Re-minting here would orphan any TEE
-    # already registered against the existing extension (post-build.sh would skip
-    # ToProduction and test.sh would revert with MachineManager.TooMany). So the
-    # idempotent default is to REUSE the existing extension and skip the mint —
-    # full-setup.sh continues to the next phases. Use --force to re-mint.
+    # A valid extension.env already exists for this chain. Re-minting here would
+    # orphan any TEE already registered against the existing extension
+    # (post-build.sh would skip ToProduction and test.sh would revert with
+    # MachineManager.TooMany). So the idempotent default is to REUSE the
+    # existing extension and skip the mint — full-setup.sh continues to the
+    # next phases. Use --force to re-mint.
     log "$CONFIG_OUTPUT already exists — reusing it (skipping mint)."
     sed -n 's/^/    /p' "$CONFIG_OUTPUT"
     echo ""
     echo "  Re-minting would orphan any TEE already registered against this extension."
     echo "  To force a fresh extension + InstructionSender (e.g. after a diamond redeploy"
     echo "  wiped registrations):"
-    echo "    PRE_BUILD_FORCE=1 ./scripts/pre-build.sh    # or: ./scripts/pre-build.sh --force"
+    echo "    PRE_BUILD_FORCE=1 ./scripts/pre-build.sh $CHAIN    # or: ./scripts/pre-build.sh $CHAIN --force"
     echo "  To recover an orphaned setup, see cmd/check-tee-state (from go/tools)."
     exit 0
 fi
@@ -113,6 +123,12 @@ step 0 "Generate Go bindings"
 
 # --- Step 1: Pre-flight check ---
 step 1 "Pre-flight check"
+
+# Dependency pins must agree before anything is built: non-Go language images
+# compile tee-node from source, and drift against the Go module pin surfaces
+# later as an opaque signature-verification failure.
+"$SCRIPT_DIR/check-versions.sh" || die "dependency version pins are inconsistent"
+
 cd "$PROJECT_DIR/go/tools"
 if ! go run ./cmd/deploy-contract -a "$ADDRESSES_FILE" -c "$CHAIN_URL" --preflight-only 2>&1; then
     die "Pre-flight check failed — fix the issues above before deploying"
@@ -123,11 +139,14 @@ step 2 "Deploy InstructionSender contract"
 cd "$PROJECT_DIR/go/tools"
 mkdir -p "$(dirname "$LOG_FILE")"
 : > "$LOG_FILE"
-INSTRUCTION_SENDER=$(go run ./cmd/deploy-contract -a "$ADDRESSES_FILE" -c "$CHAIN_URL" 2>"$LOG_FILE" | tail -1) || {
+# Combined: the tool logs to stdout, so `2>` alone threw the real error away.
+go run ./cmd/deploy-contract -a "$ADDRESSES_FILE" -c "$CHAIN_URL" >"$LOG_FILE" 2>&1 || {
     echo -e "${RED}Deploy failed. Logs:${NC}" >&2
     cat "$LOG_FILE" >&2
     die "Deploy failed — see output above"
 }
+
+INSTRUCTION_SENDER=$(tail -1 "$LOG_FILE")
 
 [[ "$INSTRUCTION_SENDER" =~ ^0x[0-9a-fA-F]{40}$ ]] || {
     echo -e "${RED}deploy-contract output was not a valid address. Logs:${NC}" >&2

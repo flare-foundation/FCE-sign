@@ -10,88 +10,222 @@
 #
 # Pass --local to start services as background Go processes instead of Docker.
 #
+# On coston/coston2 this first syncs the Cloudflare tunnel
+# (docker-compose.cloudflared.yaml): if it's already running (started by this
+# or another extension), its current URL is written into .env as
+# EXT_PROXY_URL — no flag needed. --tunnel additionally starts it when it's
+# not already running.
+#
 # Usage:
 #   ./scripts/start-services.sh                       # local devnet, docker compose
 #   ./scripts/start-services.sh --chain coston        # Coston, docker compose
 #   ./scripts/start-services.sh --local               # local devnet, Go processes
+#   ./scripts/start-services.sh --chain coston2 --tunnel      # also start the tunnel if missing
+#
+# By default the node and proxy are built from PINNED module/image versions
+# (tee-node + tee-proxy), fully self-contained — no sibling repos required.
+#
+# Prerequisites:
+#   - Infrastructure running (Hardhat, indexer, Redis, normal TEE + proxy)
+#   - config/<chain>/extension.env exists (created by pre-build.sh), OR EXTENSION_ID is set
+#   - Redis will be started on :6382 automatically (separate from infrastructure Redis)
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+source "$SCRIPT_DIR/chain-env.sh"   # chain table + resolve_chain
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; CYAN='\033[0;36m'; NC='\033[0m'
 log()  { echo -e "${GREEN}[start-services]${NC} $*"; }
 die()  { echo -e "${RED}[start-services] ERROR:${NC} $*" >&2; exit 1; }
 
+# --- Parse flags ---
 USE_LOCAL=false
-CHAIN_ARG=""
+USE_TUNNEL=false
+CHAIN_FLAG=""
+usage() {
+    cat <<USAGE
+start-services.sh — Start the extension TEE node and proxy.
+
+Usage: ./scripts/start-services.sh [flags]
+
+Flags:
+  --chain <name>   local | coston | coston2 | songbird | flare (default: from .env)
+  --local          run TEE + proxy as background Go processes instead of Docker
+  --tunnel         start the shared Cloudflare tunnel even in live mode
+  -h, --help       this message
+USAGE
+}
+
 while [[ $# -gt 0 ]]; do
     case "$1" in
+        -h|--help) usage; exit 0 ;;
         --local) USE_LOCAL=true; shift ;;
-        --chain) [[ $# -ge 2 ]] || die "--chain requires a value (local|coston|coston2)"
-                 CHAIN_ARG="$2"; shift 2 ;;
-        --chain=*) CHAIN_ARG="${1#--chain=}"; shift ;;
+        --tunnel) USE_TUNNEL=true; shift ;;
+        --chain) [[ $# -ge 2 ]] || die "--chain requires a value (${CHAINS// /|})"
+                 CHAIN_FLAG="$2"; shift 2 ;;
+        --chain=*) CHAIN_FLAG="${1#--chain=}"; shift ;;
         *) die "Unknown argument: $1" ;;
     esac
 done
 
+# --- Load .env from project root (if present) ---
 if [[ -f "$PROJECT_DIR/.env" ]]; then
     set -a
     source "$PROJECT_DIR/.env"
     set +a
 fi
 
-CONFIG_FILE="$PROJECT_DIR/config/extension.env"
-if [[ -f "$CONFIG_FILE" ]]; then
-    source "$CONFIG_FILE"
-fi
-
-# Chain precedence: an explicit --chain wins; otherwise use CHAIN from .env
-# (set by use-chain.sh); otherwise fall back to the LOCAL_MODE default below.
-CHAIN="${CHAIN_ARG:-${CHAIN:-}}"
-
 EXTENSION_ID="${EXTENSION_ID:-}"
 PROXY_PRIVATE_KEY="${PROXY_PRIVATE_KEY:-0x983760a4ebf75b2ac3a93531168a0f225d01e5dc6e3568adbd46233ba1fb4fa4}"
 LOCAL_MODE="${LOCAL_MODE:-true}"
-LANGUAGE="${LANGUAGE:-go}"
 
+# --- Resolve CHAIN (flag > env > legacy LOCAL_MODE) ---
+# Flag beats .env: sourcing .env above would otherwise clobber --chain.
+CHAIN="${CHAIN_FLAG:-${CHAIN:-}}"
 if [[ -z "$CHAIN" ]]; then
     if [[ "$LOCAL_MODE" == "true" ]]; then
         CHAIN="local"
     else
-        CHAIN="coston2"
+        CHAIN="coston2"  # legacy
     fi
 fi
-case "$CHAIN" in
-    local|coston|coston2) ;;
-    *) die "Unknown --chain value: $CHAIN (valid: local, coston, coston2)" ;;
-esac
+valid_chain "$CHAIN" || die "Unknown --chain value: $CHAIN (valid: ${CHAINS// /, })"
+resolve_chain "$CHAIN"
 
-# Map LANGUAGE -> Dockerfile. All three build from this dir (docker-compose.yaml
-# pins context: .) and fetch tee-node from the network — no sibling repos.
-# docker-compose.yaml reads EXTENSION_DOCKERFILE via interpolation; leaving
-# LANGUAGE=go gives the default Go path.
-case "$LANGUAGE" in
-    go)         export EXTENSION_DOCKERFILE="Dockerfile" ;;
-    python)     export EXTENSION_DOCKERFILE="python/Dockerfile" ;;
-    typescript) export EXTENSION_DOCKERFILE="typescript/Dockerfile" ;;
-    *) die "Unknown LANGUAGE: $LANGUAGE (valid: go, python, typescript)" ;;
-esac
+# --- Load extension config ---
+CONFIG_FILE="$(extension_env_path)"
+if [[ -f "$CONFIG_FILE" ]]; then
+    # shellcheck disable=SC1090
+    source "$CONFIG_FILE"
+fi
 
 [[ -n "$EXTENSION_ID" ]] || die "EXTENSION_ID not set. Run pre-build.sh first or set it manually."
 
-log "Chain:        $CHAIN"
-log "Extension ID: $EXTENSION_ID"
-log "Local mode:   $LOCAL_MODE"
-log "Language:     $LANGUAGE ($EXTENSION_DOCKERFILE)"
+# --- Resolve LANGUAGE by directory convention ---------------------------------
+# Discovery is driven by <LANGUAGE>/language.env; there is deliberately no
+# hardcoded list here.
+# shellcheck source=lib/language.sh
+source "$SCRIPT_DIR/lib/language.sh"
+load_language "$PROJECT_DIR" || die "could not resolve LANGUAGE"
+
+# --- Derive dependency versions from the Go module pin ------------------------
+# shellcheck source=lib/versions.sh
+source "$SCRIPT_DIR/lib/versions.sh"
+load_versions "$PROJECT_DIR" || die "could not derive dependency versions"
+
+# --- Guard: --local runs Go binaries directly, so it is Go-only ---------------
+if [[ "$USE_LOCAL" == "true" && "$LANGUAGE" != "go" ]]; then
+    die "--local mode builds and runs Go binaries in-process and only supports LANGUAGE=go (got '$LANGUAGE').\n  Use Docker Compose mode instead: ./scripts/start-services.sh --chain $CHAIN"
+fi
+
+log "Chain:          $CHAIN"
+log "Language:       $LANGUAGE ($EXTENSION_DOCKERFILE)"
+log "Extension ID:   $EXTENSION_ID"
+log "Local mode:     $LOCAL_MODE"
+log "tee-node ref:   $TEE_NODE_REF"
+
+SIMULATED_TEE="${SIMULATED_TEE:-true}"
+if [[ "$SIMULATED_TEE" == "true" ]]; then
+    SOURCE_ENV_FILE="$PROJECT_DIR/.env.local.$CHAIN"
+else
+    SOURCE_ENV_FILE="$PROJECT_DIR/.env.$CHAIN"
+fi
+# MODE follows SIMULATED_TEE so the tooling and the container cannot disagree.
+[[ "$SIMULATED_TEE" == "true" ]] && MODE="${MODE:-1}" || MODE="${MODE:-0}"
+export MODE
 
 # ============================================================
 # Docker Compose mode (default)
 # ============================================================
+# Synced before the other containers so EXT_PROXY_URL is public by the time
+# post-build.sh registers it. Simulated mode owns the tunnel; live mode never touches it.
+TUNNEL_ACTIVE=false
+sync_tunnel() {
+    local cf_compose="$PROJECT_DIR/docker-compose.cloudflared.yaml"
+    local -a compose=(docker compose -f "$cf_compose")
+    [[ -f "$cf_compose" ]] || die "$cf_compose not found — cannot start the tunnel"
+
+    if [[ "$USE_LOCAL" == "true" ]]; then
+        # Host Go proxy is on 6664: a different origin would recreate the shared
+        # tunnel and rotate everyone's URL, so local mode gets its own project.
+        compose=(docker compose -p tunnel-local -f "$cf_compose")
+        export TUNNEL_TARGET="http://host.docker.internal:6664"
+    elif [[ -n "${TUNNEL_TARGET:-}" ]]; then
+        log "NOTE: TUNNEL_TARGET is set — this recreates the shared 'tunnel' container."
+    fi
+
+    if "${compose[@]}" ps -q cloudflared 2>/dev/null | grep -q .; then
+        log "Cloudflare tunnel already running — reusing it."
+    else
+        log "Starting the Cloudflare tunnel (first, before the stack)..."
+        "${compose[@]}" up -d || die "Failed to start cloudflared"
+    fi
+    TUNNEL_ACTIVE=true
+
+    # Named tunnel has a fixed hostname already in .env — nothing to discover.
+    if [[ -n "${TUNNEL_ARGS:-}" ]]; then
+        log "Named tunnel up — keeping EXT_PROXY_URL=${EXT_PROXY_URL:-<unset>}"
+        return
+    fi
+
+    # A restarted container keeps its old logs, so scan only from this start.
+    local cid started
+    cid=$("${compose[@]}" ps -q cloudflared 2>/dev/null | head -1 || true)
+    started=$(docker inspect -f '{{.State.StartedAt}}' "$cid" 2>/dev/null | cut -c1-19 || true)
+
+    log "Reading the quick-tunnel URL..."
+    local url="" i
+    for ((i = 0; i < 30; i++)); do
+        # `|| true` is load-bearing: grep exits 1 until the URL appears.
+        # Exclude api.trycloudflare.com: that's cloudflared's own backend endpoint
+        # (appears in "Requesting new quick Tunnel" / failure log lines), not an
+        # assigned tunnel hostname — matching it here silently sets EXT_PROXY_URL
+        # to a URL that was never actually assigned.
+        if [[ -n "$started" ]]; then
+            url=$("${compose[@]}" logs --since "${started}Z" cloudflared 2>/dev/null \
+                  | grep -o 'https://[a-z0-9-]*\.trycloudflare\.com' | grep -v '^https://api\.trycloudflare\.com$' | tail -1 || true)
+        else
+            url=$("${compose[@]}" logs cloudflared 2>/dev/null \
+                  | grep -o 'https://[a-z0-9-]*\.trycloudflare\.com' | grep -v '^https://api\.trycloudflare\.com$' | tail -1 || true)
+        fi
+        [[ -n "$url" ]] && break
+        sleep 1
+    done
+    [[ -n "$url" ]] || die "cloudflared printed no *.trycloudflare.com URL within 30s.\n  Check: ${compose[*]} logs cloudflared"
+
+    export EXT_PROXY_URL="$url"
+    # post-build.sh and test.sh re-source .env, so the file is how the URL reaches
+    # them; the per-chain source is updated too so use-chain.sh keeps it.
+    write_proxy_url "$PROJECT_DIR/.env" "$url"
+    [[ -n "${SOURCE_ENV_FILE:-}" && -f "${SOURCE_ENV_FILE:-}" ]] && write_proxy_url "$SOURCE_ENV_FILE" "$url"
+    log "Tunnel URL: $url  (written to .env)"
+}
+
+write_proxy_url() {
+    local f="$1" url="$2"
+    [[ -f "$f" ]] || return 0
+    if grep -q '^EXT_PROXY_URL=' "$f"; then
+        sed -i.bak "s|^EXT_PROXY_URL=.*|EXT_PROXY_URL=$url|" "$f"
+        rm -f "$f.bak"
+    else
+        printf 'EXT_PROXY_URL=%s\n' "$url" >> "$f"
+    fi
+}
+
+# Simulated mode owns the tunnel; live mode only starts one when asked with --tunnel.
+if [[ "$CHAIN" == "local" && "$USE_TUNNEL" != "true" ]]; then
+    log "Local devnet — no tunnel; the proxy is reachable on localhost."
+elif [[ "$SIMULATED_TEE" == "true" || "$USE_TUNNEL" == "true" ]]; then
+    sync_tunnel
+else
+    log "Live mode — not starting the tunnel (pass --tunnel to force one); EXT_PROXY_URL must already be reachable."
+fi
+
 if [[ "$USE_LOCAL" == "false" ]]; then
     log "Starting services with Docker Compose..."
 
-    # Dockerfile expects SOURCE_DATE_EPOCH for reproducible builds.
+    # Dockerfile expects SOURCE_DATE_EPOCH for reproducible builds — see REPRODUCIBILITY.md.
     if [[ -z "${SOURCE_DATE_EPOCH:-}" ]]; then
         if SOURCE_DATE_EPOCH=$(git -C "$PROJECT_DIR" log -1 --format=%ct 2>/dev/null) && [[ -n "$SOURCE_DATE_EPOCH" ]]; then
             export SOURCE_DATE_EPOCH
@@ -119,17 +253,12 @@ if [[ "$USE_LOCAL" == "false" ]]; then
 
     COMPOSE_FILES=("-f" "$PROJECT_DIR/docker-compose.yaml")
 
-    case "$CHAIN" in
-        local) ;;
-        coston)
-            log "Coston mode — attaching docker-compose.coston.yaml"
-            COMPOSE_FILES+=("-f" "$PROJECT_DIR/docker-compose.coston.yaml")
-            ;;
-        coston2)
-            log "Coston2 mode — attaching docker-compose.coston2.yaml"
-            COMPOSE_FILES+=("-f" "$PROJECT_DIR/docker-compose.coston2.yaml")
-            ;;
-    esac
+    if [[ "$CHAIN" != "local" ]]; then
+        override="$PROJECT_DIR/docker-compose.$CHAIN.yaml"
+        [[ -f "$override" ]] || die "$override not found — run ./scripts/use-chain.sh $CHAIN to generate it"
+        log "$CHAIN mode — attaching docker-compose.$CHAIN.yaml"
+        COMPOSE_FILES+=("-f" "$override")
+    fi
 
     # --force-recreate is required, not just convenient: the proxy fetches the
     # node's TEE info (incl. extensionId) ONCE at startup and serves it from
@@ -143,7 +272,7 @@ if [[ "$USE_LOCAL" == "false" ]]; then
     E2E="$SCRIPT_DIR/e2e.sh"
     EXT_PROXY_URL="${EXT_PROXY_URL:-http://localhost:6674}"
     log "Waiting for extension proxy at $EXT_PROXY_URL/info ..."
-    "$E2E" wait-for-url "$EXT_PROXY_URL/info" 120
+    "$E2E" wait-for-url "$EXT_PROXY_URL/info" "${PROXY_WAIT_TIMEOUT:-120}"
 
     log "Validating EXTENSION_ID against proxy..."
     PROXY_INFO=$(curl -sf "$EXT_PROXY_URL/info" 2>/dev/null || true)
@@ -160,19 +289,23 @@ if [[ "$USE_LOCAL" == "false" ]]; then
     echo -e "${GREEN}========================================${NC}"
     echo ""
     echo -e "${CYAN}Mode${NC}"
-    case "$CHAIN" in
-        local)   echo "  Local devnet" ;;
-        coston)  echo "  Coston testnet (chain_id=16)" ;;
-        coston2) echo "  Coston2 testnet (chain_id=114)" ;;
-    esac
+    if [[ "$CHAIN" == "local" ]]; then
+        echo "  Local devnet"
+    else
+        echo "  $CHAIN testnet (chain_id=$(chain_id_for "$CHAIN"))"
+    fi
     echo ""
     echo -e "${CYAN}Services${NC}"
     echo "  redis, ext-proxy, extension-tee"
+    [[ "$TUNNEL_ACTIVE" == "true" ]] && echo "  cloudflared (tunnel)"
     echo "  Proxy URL: $EXT_PROXY_URL"
     echo ""
     echo -e "${CYAN}Commands${NC}"
     echo "  Logs:    docker compose ${COMPOSE_FILES[*]} logs -f"
     echo "  Stop:    ./scripts/stop-services.sh --chain $CHAIN"
+    # The tunnel survives stop-services.sh on purpose — killing it rotates the URL.
+    [[ "$TUNNEL_ACTIVE" == "true" ]] && \
+        echo "  Stop tunnel too: ./scripts/stop-services.sh --chain $CHAIN --tunnel"
     exit 0
 fi
 
@@ -188,8 +321,11 @@ LOG_DIR="$PROJECT_DIR/out/logs"
 BIN_DIR="$PROJECT_DIR/out/bin"
 mkdir -p "$BIN_DIR"
 log "Building Go binaries..."
-cd "$PROJECT_DIR/go/tools"
+# start-tee links the Go extension in-process, so it lives in the extension
+# module; start-proxy is deployment tooling and lives in go/tools/.
+cd "$EXTENSION_DIR"
 go build -o "$BIN_DIR/start-tee" ./cmd/start-tee
+cd "$PROJECT_DIR/go/tools"
 go build -o "$BIN_DIR/start-proxy" ./cmd/start-proxy
 
 log "Starting extension TEE node..."

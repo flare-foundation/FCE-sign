@@ -102,11 +102,18 @@ use `./scripts/build-image.sh` — it builds the `LANGUAGE` from `.env`, verifie
 
 ### Chain selection
 
-`.env` is a per-chain file. `scripts/use-chain.sh <chain> [language]` copies the
-active chain's template (`.env.coston` or `.env.coston2`) over `.env`, optionally
-setting `LANGUAGE` (`go`|`python`|`typescript`). Use `--list` to see available
-chains and languages, or `--help` for usage. All scripts then source `.env`
-automatically.
+`.env` is a per-chain file. `scripts/use-chain.sh <chain> [--simulated] [--language <lang>]`
+creates anything a chain still needs (`.env.<chain>`, proxy toml, compose
+override — never overwriting what's already there) and then activates it by
+copying `.env.<chain>` over `.env`. Useful subcommands:
+
+- `--list` — chains with a `.env.<chain>` file
+- `-s` / `--status` — the active chain, mode, language and which config files exist
+- `-v` / `--versions` — `tee-node`/`tee-proxy` pins in use vs. latest upstream
+- `-h` / `--help` — full usage
+
+All scripts then source `.env` automatically; `--chain <name>` on `full-setup.sh`,
+`start-services.sh`, etc. overrides it for a single run.
 
 | Chain     | `.env.<chain>`  | Addresses file                          | RPC                                              |
 | --------- | --------------- | --------------------------------------- | ------------------------------------------------ |
@@ -114,11 +121,25 @@ automatically.
 | coston    | `.env.coston`   | `config/coston/deployed-addresses.json` | `https://coston-api.flare.network/ext/C/rpc`     |
 | coston2   | `.env.coston2`  | `config/coston2/deployed-addresses.json`| `https://coston2-api.flare.network/ext/C/rpc`    |
 
+`songbird` and `flare` are also recognized by the tooling, but nothing here has
+ever deployed to them — each needs its own `config/<chain>/deployed-addresses.json`
+(copied in from the tee deployment repo) before `use-chain.sh <chain>` will do
+anything with it.
+
+On coston/coston2, `start-services.sh` also syncs a shared Cloudflare tunnel
+(`docker-compose.cloudflared.yaml`) so `EXT_PROXY_URL` doesn't need to be set by
+hand in simulated mode; pass `--tunnel` to start it in live mode too, and
+`stop-services.sh --tunnel` to tear it down (other extensions may be reusing the
+same container, so it's left running by default).
+
 ### Generated artifacts
 
 `pre-build.sh` writes the new `EXTENSION_ID` and `INSTRUCTION_SENDER` to
-`config/extension.env`. Every subsequent script (`start-services`, `post-build`,
-`test`) reads this file automatically — no manual `.env` edits required.
+`config/<chain>/extension.env`. Every subsequent script (`start-services`,
+`post-build`, `test`) reads this file automatically — no manual `.env` edits
+required. (The Coston2 extension deployed before this per-chain layout existed
+still has its config at the flat `config/extension.env` — the tooling falls
+back to it for `coston2` until it's migrated to `config/coston2/extension.env`.)
 
 ## Reproducible builds
 
