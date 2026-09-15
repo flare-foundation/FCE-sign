@@ -1,11 +1,9 @@
 # Sign extension stack — Coston2/Coston/local devnet.
 #
-# The language of the extension-tee container is selected by LANGUAGE in .env
-# (go|python|typescript). start-services.sh maps that into EXTENSION_DOCKERFILE
-# before invoking compose. All three Dockerfiles build from this dir and fetch
-# tee-node from the network (Go module / git clone) — no on-disk sibling repos.
-# The default below preserves the Go path when EXTENSION_DOCKERFILE is unset
-# (e.g. when running compose directly).
+# A directory is a language iff it holds language.env; start-services.sh resolves
+# EXTENSION_DOCKERFILE from it before invoking compose. The default below is the
+# Go path, for running compose directly. Every Dockerfile builds from this dir and
+# fetches tee-node from the network (Go module / git clone) — no sibling repos.
 #
 # Usage:
 #   docker compose up -d                                                       # local devnet
@@ -22,11 +20,11 @@ services:
       - /data
 
   ext-proxy:
-    image: ${REGISTRY:-local}/tee-proxy
+    image: ${REGISTRY:-local}/tee-proxy:${PROXY_VERSION:-latest}
     volumes:
       - ./config/proxy/extension_proxy.docker.toml:/app/config/config.toml:ro
     environment:
-      - PROXY_PRIVATE_KEY=${PROXY_PRIVATE_KEY:-983760a4ebf75b2ac3a93531168a0f225d01e5dc6e3568adbd46233ba1fb4fa4}
+      - PROXY_PRIVATE_KEY=${PROXY_PRIVATE_KEY:?unset — run scripts/start-services.sh, which generates one into .env}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     ports:
@@ -38,11 +36,11 @@ services:
   extension-tee:
     build:
       context: .
-      dockerfile: ${EXTENSION_DOCKERFILE:-Dockerfile}
+      dockerfile: ${EXTENSION_DOCKERFILE:-go/Dockerfile}
       args:
         SOURCE_DATE_EPOCH: ${SOURCE_DATE_EPOCH}
     env_file:
-      - path: ./config/extension.env
+      - path: ./config/${CHAIN:-local}/extension.env
         required: false
     environment:
       - MODE=${MODE:-1}
@@ -50,11 +48,11 @@ services:
       # and the chain itself. Defaults to Coston2 (114) like the base proxy
       # config; the coston override sets 16. Override via CHAIN_ID in .env.
       - CHAIN_ID=${CHAIN_ID:-114}
-      - INITIAL_OWNER=${INITIAL_OWNER:-0xF4E021377420Afe90c1A7D2b8968904946633a64}
+      - INITIAL_OWNER=${INITIAL_OWNER:?unset — set it in .env (use-chain.sh writes it)}
       # TEE governance the node signs with. Must match what set-governance
       # registers on-chain (post-build reads the same vars). Defaults to the
       # deployer (INITIAL_OWNER) as sole signer, threshold 1; override in .env.
-      - GOVERNANCE_SIGNERS=${GOVERNANCE_SIGNERS:-${INITIAL_OWNER:-0xF4E021377420Afe90c1A7D2b8968904946633a64}}
+      - GOVERNANCE_SIGNERS=${GOVERNANCE_SIGNERS:-${INITIAL_OWNER}}
       - GOVERNANCE_THRESHOLD=${GOVERNANCE_THRESHOLD:-1}
       - PROXY_URL=http://ext-proxy:6663
       - CONFIG_PORT=5501

@@ -64,6 +64,7 @@ cmd_stop() {
 
     if ! kill -0 "$pid" 2>/dev/null; then
         warn "$name (PID $pid): not running, cleaning up PID file"
+        _kill_children "$pid" "$name"
         rm -f "$pidfile"
         return 0
     fi
@@ -84,6 +85,26 @@ cmd_stop() {
 
     rm -f "$pidfile"
     log "$name stopped"
+}
+
+# Reap anything still alive in a dead process's group.
+_kill_children() {
+    local dead_pid="$1"
+    local name="$2"
+
+    local pgid
+    pgid=$(ps -o pgid= -p "$dead_pid" 2>/dev/null | tr -d ' ') || true
+
+    if [ -n "$pgid" ] && [ "$pgid" != "0" ]; then
+        local orphans
+        orphans=$(pgrep -g "$pgid" 2>/dev/null) || true
+        for orphan in $orphans; do
+            if kill -0 "$orphan" 2>/dev/null; then
+                warn "$name: killing orphaned child process (PID $orphan)"
+                kill "$orphan" 2>/dev/null || true
+            fi
+        done
+    fi
 }
 
 _kill_tree() {

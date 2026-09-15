@@ -7,7 +7,7 @@
 #   EXT_PROXY_URL       — extension proxy URL (auto-detected: :6674 for Docker, :6664 for local)
 #   NORMAL_PROXY_URL    — normal/FTDC proxy URL (default: http://localhost:6662)
 #   CHAIN_URL           — chain RPC URL (default: http://127.0.0.1:8545)
-#   ADDRESSES_FILE      — path to deployed-addresses.json (auto-detected if unset)
+#   ADDRESSES_FILE      — path to deployed-addresses.json (from the chain table if unset)
 #   TEE_VERSION         — version string (default: v0.1.0)
 #   LOCAL_MODE          — skip attestation (default: true)
 #   WAIT_TIMEOUT        — service wait timeout in seconds (default: 120)
@@ -28,6 +28,10 @@ if [[ -f "$PROJECT_DIR/.env" ]]; then
     set +a
 fi
 
+# Chain arg overrides whatever .env says (source .env ran above).
+source "$SCRIPT_DIR/chain-env.sh"
+resolve_chain "${1:-}"
+
 if [[ -z "${EXT_PROXY_URL:-}" ]]; then
     if docker compose -f "$PROJECT_DIR/docker-compose.yaml" ps ext-proxy --status running 2>/dev/null | grep -q ext-proxy; then
         EXT_PROXY_URL="http://localhost:6674"
@@ -44,36 +48,6 @@ fi
 TEE_VERSION="${TEE_VERSION:-v0.1.0}"
 LOCAL_MODE="${LOCAL_MODE:-true}"
 WAIT_TIMEOUT="${WAIT_TIMEOUT:-120}"
-
-if [[ -z "$ADDRESSES_FILE" ]]; then
-    CHAIN="${CHAIN:-}"
-    if [[ -z "$CHAIN" ]]; then
-        [[ "$LOCAL_MODE" == "true" ]] && CHAIN="local" || CHAIN="coston2"
-    fi
-    case "$CHAIN" in
-        coston)  candidate="$PROJECT_DIR/config/coston/deployed-addresses.json" ;;
-        coston2) candidate="$PROJECT_DIR/config/coston2/deployed-addresses.json" ;;
-        *)       candidate="" ;;
-    esac
-    if [[ -n "$candidate" && -f "$candidate" ]]; then
-        ADDRESSES_FILE="$(cd "$(dirname "$candidate")" && pwd)/$(basename "$candidate")"
-    fi
-
-    if [[ -z "$ADDRESSES_FILE" ]]; then
-        for candidate in \
-            "$PROJECT_DIR/../../e2e/docker/sim_dump/deployed-addresses.json" \
-            "$PROJECT_DIR/../docker/sim_dump/deployed-addresses.json" \
-            "$PROJECT_DIR/../../docker/sim_dump/deployed-addresses.json" \
-            "$PROJECT_DIR/../../../docker/sim_dump/deployed-addresses.json"; do
-            if [[ -f "$candidate" ]]; then
-                ADDRESSES_FILE="$(cd "$(dirname "$candidate")" && pwd)/$(basename "$candidate")"
-                break
-            fi
-        done
-    fi
-
-    [[ -n "$ADDRESSES_FILE" ]] || die "Cannot find deployed-addresses.json. Set ADDRESSES_FILE."
-fi
 
 [[ -f "$ADDRESSES_FILE" ]] || die "Addresses file not found: $ADDRESSES_FILE"
 ADDRESSES_FILE="$(cd "$(dirname "$ADDRESSES_FILE")" && pwd)/$(basename "$ADDRESSES_FILE")"
@@ -140,7 +114,7 @@ go run ./cmd/register-tee \
     -p "$EXT_PROXY_URL" \
     -h "${EXT_PROXY_HOST_URL:-$EXT_PROXY_URL}" \
     -ep "$NORMAL_PROXY_URL" \
-    -state "$PROJECT_DIR/config/register-tee.state" \
+    -state "$CHAIN_CONFIG_DIR/register-tee.state" \
     -command rRap \
     || die "Register TEE failed"
 

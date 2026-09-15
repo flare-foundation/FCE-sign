@@ -23,7 +23,7 @@ WORKDIR /build
 
 # tee-node is cloned from the published GitHub repo at build time — no on-disk
 # sibling checkout required. Override the ref with the TEE_NODE_VERSION build arg.
-ARG TEE_NODE_VERSION=v0.0.21
+ARG TEE_NODE_VERSION=v0.0.26
 RUN git clone --depth 1 --branch ${TEE_NODE_VERSION} https://github.com/flare-foundation/tee-node.git ./tee-node
 
 WORKDIR /build/tee-node
@@ -97,9 +97,7 @@ USER 0:0
 
 # Confidential Space launch policy: allow the operator to override these env
 # vars at workload launch. Must match the Go image's set.
-LABEL "tee.launch_policy.allow_env_override"="LOG_LEVEL,PROXY_URL,INITIAL_OWNER,EXTENSION_ID,CHAIN_URL,MODE,CONFIG_PORT,SIGN_PORT,EXTENSION_PORT"
-
-EXPOSE 5501 7701 7702
+LABEL "tee.launch_policy.allow_env_override"="LOG_LEVEL,PROXY_URL,INITIAL_OWNER,EXTENSION_ID,CHAIN_URL,MODE"
 
 # Two-process layout: tee-node ./server handles config/sign endpoints and
 # proxies user actions to the extension on EXTENSION_PORT. If either dies, the

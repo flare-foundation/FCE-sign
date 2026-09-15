@@ -2,13 +2,13 @@
 # pre-build.sh — Deploy InstructionSender contract and register extension on-chain.
 #
 # Inputs (env vars):
-#   ADDRESSES_FILE  — path to deployed-addresses.json (auto-detected if unset)
+#   ADDRESSES_FILE  — path to deployed-addresses.json (from the chain table if unset)
 #   CHAIN_URL       — chain RPC URL (default: http://127.0.0.1:8545)
 #   DEPLOYMENT_PRIVATE_KEY — funded private key (default: Hardhat account)
 #
 # Outputs:
-#   config/extension.env — EXTENSION_ID and INSTRUCTION_SENDER
-#   config/deploy.log    — stderr from Go deploy commands
+#   config/<chain>/extension.env — EXTENSION_ID and INSTRUCTION_SENDER
+#   config/<chain>/deploy.log    — stderr from Go deploy commands
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -26,45 +26,17 @@ if [[ -f "$PROJECT_DIR/.env" ]]; then
     set +a
 fi
 
+# Chain arg overrides whatever .env says (source .env ran above).
+source "$SCRIPT_DIR/chain-env.sh"
+resolve_chain "${1:-}"
+
 ADDRESSES_FILE="${ADDRESSES_FILE:-}"
 if [[ -n "$ADDRESSES_FILE" && "$ADDRESSES_FILE" != /* ]]; then
     ADDRESSES_FILE="$PROJECT_DIR/$ADDRESSES_FILE"
 fi
 CHAIN_URL="${CHAIN_URL:-http://127.0.0.1:8545}"
-CONFIG_OUTPUT="$PROJECT_DIR/config/extension.env"
-LOG_FILE="$PROJECT_DIR/config/deploy.log"
-
-# Auto-detect addresses file
-if [[ -z "$ADDRESSES_FILE" ]]; then
-    LOCAL_MODE="${LOCAL_MODE:-true}"
-    CHAIN="${CHAIN:-}"
-    if [[ -z "$CHAIN" ]]; then
-        [[ "$LOCAL_MODE" == "true" ]] && CHAIN="local" || CHAIN="coston2"
-    fi
-    case "$CHAIN" in
-        coston)  candidate="$PROJECT_DIR/config/coston/deployed-addresses.json" ;;
-        coston2) candidate="$PROJECT_DIR/config/coston2/deployed-addresses.json" ;;
-        *)       candidate="" ;;
-    esac
-    if [[ -n "$candidate" && -f "$candidate" ]]; then
-        ADDRESSES_FILE="$(cd "$(dirname "$candidate")" && pwd)/$(basename "$candidate")"
-    fi
-
-    if [[ -z "$ADDRESSES_FILE" ]]; then
-        for candidate in \
-            "$PROJECT_DIR/../../e2e/docker/sim_dump/deployed-addresses.json" \
-            "$PROJECT_DIR/../docker/sim_dump/deployed-addresses.json" \
-            "$PROJECT_DIR/../../docker/sim_dump/deployed-addresses.json" \
-            "$PROJECT_DIR/../../../docker/sim_dump/deployed-addresses.json"; do
-            if [[ -f "$candidate" ]]; then
-                ADDRESSES_FILE="$(cd "$(dirname "$candidate")" && pwd)/$(basename "$candidate")"
-                break
-            fi
-        done
-    fi
-
-    [[ -n "$ADDRESSES_FILE" ]] || die "Cannot find deployed-addresses.json. Set ADDRESSES_FILE."
-fi
+CONFIG_OUTPUT="$CHAIN_CONFIG_DIR/extension.env"
+LOG_FILE="$CHAIN_CONFIG_DIR/deploy.log"
 
 [[ -f "$ADDRESSES_FILE" ]] || die "Addresses file not found: $ADDRESSES_FILE"
 ADDRESSES_FILE="$(cd "$(dirname "$ADDRESSES_FILE")" && pwd)/$(basename "$ADDRESSES_FILE")"
@@ -113,6 +85,9 @@ step 0 "Generate Go bindings"
 
 # --- Step 1: Pre-flight check ---
 step 1 "Pre-flight check"
+# Non-Go images compile tee-node from source; drift against the Go module pin
+# surfaces later as an opaque signature-verification failure.
+"$SCRIPT_DIR/check-versions.sh" || die "dependency version pins are inconsistent"
 cd "$PROJECT_DIR/go/tools"
 if ! go run ./cmd/deploy-contract -a "$ADDRESSES_FILE" -c "$CHAIN_URL" --preflight-only 2>&1; then
     die "Pre-flight check failed — fix the issues above before deploying"
