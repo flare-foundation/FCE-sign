@@ -3,6 +3,9 @@
 #
 # Run this AFTER Docker Compose brings up the extension TEE + proxy + Redis.
 #
+# Usage: ./scripts/post-build.sh [chain]
+#   chain — local | coston | coston2 | songbird | flare (default: from .env / LOCAL_MODE)
+#
 # Inputs (env vars):
 #   EXT_PROXY_URL       — extension proxy URL (auto-detected: :6674 for Docker, :6664 for local)
 #   NORMAL_PROXY_URL    — normal/FTDC proxy URL (default: http://localhost:6662)
@@ -12,10 +15,12 @@
 #   LOCAL_MODE          — skip attestation (default: true)
 #   WAIT_TIMEOUT        — service wait timeout in seconds (default: 120)
 #   EXTENSION_OWNER_KEY — private key override for AddTeeVersion (optional)
+#   REGISTER_TEE_COMMAND — register-tee step letters (default: rRap)
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+source "$SCRIPT_DIR/chain-env.sh"   # chain table + resolve_chain
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; CYAN='\033[0;36m'; NC='\033[0m'
 log()  { echo -e "${GREEN}[post-build]${NC} $*"; }
@@ -28,10 +33,8 @@ if [[ -f "$PROJECT_DIR/.env" ]]; then
     set +a
 fi
 
-# Chain arg overrides whatever .env says (source .env ran above).
-source "$SCRIPT_DIR/chain-env.sh"
-resolve_chain "${1:-}"
-
+# Auto-detect proxy port: use Docker port (6674) if ext-proxy container is running,
+# otherwise fall back to local Go process port (6664).
 if [[ -z "${EXT_PROXY_URL:-}" ]]; then
     if docker compose -f "$PROJECT_DIR/docker-compose.yaml" ps ext-proxy --status running 2>/dev/null | grep -q ext-proxy; then
         EXT_PROXY_URL="http://localhost:6674"
@@ -45,13 +48,42 @@ ADDRESSES_FILE="${ADDRESSES_FILE:-}"
 if [[ -n "$ADDRESSES_FILE" && "$ADDRESSES_FILE" != /* ]]; then
     ADDRESSES_FILE="$PROJECT_DIR/$ADDRESSES_FILE"
 fi
+# Chain arg overrides whatever .env says (source .env ran above).
+resolve_chain_default "${1:-}"
 TEE_VERSION="${TEE_VERSION:-v0.1.0}"
 LOCAL_MODE="${LOCAL_MODE:-true}"
 WAIT_TIMEOUT="${WAIT_TIMEOUT:-120}"
 
+if [[ -z "$ADDRESSES_FILE" ]]; then
+    if [[ "$CHAIN" != "local" ]]; then
+        candidate="$PROJECT_DIR/config/$CHAIN/deployed-addresses.json"
+    else
+        candidate=""
+    fi
+    if [[ -n "$candidate" && -f "$candidate" ]]; then
+        ADDRESSES_FILE="$(cd "$(dirname "$candidate")" && pwd)/$(basename "$candidate")"
+    fi
+
+    if [[ -z "$ADDRESSES_FILE" ]]; then
+        for candidate in \
+            "$PROJECT_DIR/../../e2e/docker/sim_dump/deployed-addresses.json" \
+            "$PROJECT_DIR/../docker/sim_dump/deployed-addresses.json" \
+            "$PROJECT_DIR/../../docker/sim_dump/deployed-addresses.json" \
+            "$PROJECT_DIR/../../../docker/sim_dump/deployed-addresses.json"; do
+            if [[ -f "$candidate" ]]; then
+                ADDRESSES_FILE="$(cd "$(dirname "$candidate")" && pwd)/$(basename "$candidate")"
+                break
+            fi
+        done
+    fi
+
+    [[ -n "$ADDRESSES_FILE" ]] || die "Cannot find deployed-addresses.json. Set ADDRESSES_FILE."
+fi
+
 [[ -f "$ADDRESSES_FILE" ]] || die "Addresses file not found: $ADDRESSES_FILE"
 ADDRESSES_FILE="$(cd "$(dirname "$ADDRESSES_FILE")" && pwd)/$(basename "$ADDRESSES_FILE")"
 
+log "Chain:           $CHAIN"
 log "Extension proxy: $EXT_PROXY_URL"
 log "Normal proxy:    $NORMAL_PROXY_URL"
 log "Chain URL:       $CHAIN_URL"
@@ -115,7 +147,7 @@ go run ./cmd/register-tee \
     -h "${EXT_PROXY_HOST_URL:-$EXT_PROXY_URL}" \
     -ep "$NORMAL_PROXY_URL" \
     -state "$CHAIN_CONFIG_DIR/register-tee.state" \
-    -command rRap \
+    -command "${REGISTER_TEE_COMMAND:-rap}" \
     || die "Register TEE failed"
 
 echo ""
