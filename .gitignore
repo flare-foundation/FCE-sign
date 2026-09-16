@@ -4,10 +4,6 @@
 # Go
 vendor/
 
-# Environment files (contain secrets) — keep .env.example
-.env
-.env.*
-!.env.example
 # go.work is generated on demand for USE_LOCAL_SIBLINGS builds (points host
 # builds at sibling tee-node / tee-proxy). Never committed.
 go.work
